@@ -1,0 +1,11 @@
+version: v1
+name: buf.build/revo/protos
+
+lint:
+  use:
+    - DEFAULT
+
+breaking:
+  use:
+    - FILE
+
