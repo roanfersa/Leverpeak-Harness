@@ -152,9 +152,9 @@ export default function RunsPage() {
         <div className="h-full overflow-y-auto p-4 sm:p-8 space-y-6 sm:space-y-8">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
-                    <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">History</h1>
+                    <h1 className="text-4xl">Ciclos</h1>
                     <p className="text-muted-foreground text-sm sm:text-base">
-                        View and manage your conversation sessions.
+                        Sessões do harness, com o custo que o gateway já registrou.
                     </p>
                 </div>
                 <div className="flex gap-2">
@@ -165,7 +165,7 @@ export default function RunsPage() {
                         disabled={isLoading || isLoadingMore}
                     >
                         <RefreshCw className={`h-4 w-4 ${isLoading ? "animate-spin" : ""}`} />
-                        <span className="hidden sm:inline ml-2">Refresh</span>
+                        <span className="hidden sm:inline ml-2">Atualizar</span>
                     </Button>
                 </div>
             </div>
@@ -175,7 +175,7 @@ export default function RunsPage() {
                     <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
                     <Input
                         type="search"
-                        placeholder="Search sessions..."
+                        placeholder="Buscar ciclos..."
                         className="pl-8"
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
@@ -208,19 +208,19 @@ export default function RunsPage() {
                             <thead className="[&_tr]:border-b">
                                 <tr className="border-b transition-colors hover:bg-muted/50 data-[state=selected]:bg-muted">
                                     <th className="h-12 px-4 text-left align-middle font-medium text-muted-foreground [&:has([role=checkbox])]:pr-0">
-                                        Session
+                                        Ciclo
                                     </th>
                                     <th className="h-12 px-4 text-left align-middle font-medium text-muted-foreground [&:has([role=checkbox])]:pr-0 hidden md:table-cell">
-                                        Agent
+                                        Tipo
                                     </th>
                                     <th className="h-12 px-4 text-left align-middle font-medium text-muted-foreground [&:has([role=checkbox])]:pr-0 hidden sm:table-cell">
-                                        Tasks
+                                        Tarefas
                                     </th>
                                     <th className="h-12 px-4 text-left align-middle font-medium text-muted-foreground [&:has([role=checkbox])]:pr-0 hidden sm:table-cell">
-                                        Cost
+                                        Custo
                                     </th>
                                     <th className="h-12 px-4 text-right align-middle font-medium text-muted-foreground [&:has([role=checkbox])]:pr-0">
-                                        Actions
+                                        Ações
                                     </th>
                                 </tr>
                             </thead>
@@ -229,8 +229,8 @@ export default function RunsPage() {
                                     <tr>
                                         <td colSpan={5} className="p-8 text-center text-muted-foreground">
                                             {searchQuery
-                                                ? "No sessions match your search"
-                                                : "No sessions found. Start a new session!"}
+                                                ? "Nenhum ciclo nesta busca"
+                                                : "Nenhum ciclo ainda. A mesa cria o primeiro."}
                                         </td>
                                     </tr>
                                 ) : (
@@ -250,7 +250,7 @@ export default function RunsPage() {
                                                                 ? session.latest_task_query.slice(0, 50) + "..." 
                                                                 : session.latest_task_query)
                                                             : null;
-                                                        const displayTitle = session.title || truncatedQuery || "New task...";
+                                                        const displayTitle = session.title || truncatedQuery || "Novo ciclo";
                                                         const hasRealTitle = !!session.title;
                                                         // Only show query below if we have a real title (avoid redundancy)
                                                         const showQueryBelow = hasRealTitle && session.latest_task_query;
@@ -320,7 +320,7 @@ export default function RunsPage() {
                                                             </div>
                                                         </TooltipTrigger>
                                                         <TooltipContent>
-                                                            <p>{session.is_research_session ? "Deep Research Agent" : "Everyday Agent"}</p>
+                                                            <p>{session.is_research_session ? "Pesquisa" : "Ciclo"}</p>
                                                         </TooltipContent>
                                                     </Tooltip>
                                                 </TooltipProvider>
@@ -338,12 +338,12 @@ export default function RunsPage() {
                                                             <div className="flex flex-col gap-1">
                                                                 <div className="flex items-center gap-1.5">
                                                                     <CheckCircle2 className="h-3 w-3 text-emerald-500" />
-                                                                    <span>{session.successful_tasks || 0} successful</span>
+                                                                    <span>{session.successful_tasks || 0} concluídas</span>
                                                                 </div>
                                                                 {(session.failed_tasks || 0) > 0 && (
                                                                     <div className="flex items-center gap-1.5">
                                                                         <XCircle className="h-3 w-3 text-red-500" />
-                                                                        <span>{session.failed_tasks} failed</span>
+                                                                        <span>{session.failed_tasks} falhas</span>
                                                                     </div>
                                                                 )}
                                                             </div>
@@ -383,12 +383,12 @@ export default function RunsPage() {
                                                         <DropdownMenuItem asChild>
                                                             <Link href={`/run-detail?session_id=${session.session_id}`}>
                                                                 <MessageSquare className="h-4 w-4 mr-2" />
-                                                                View
+                                                                Abrir canal
                                                             </Link>
                                                         </DropdownMenuItem>
                                                         <DropdownMenuItem onClick={() => handleRenameStart(session)}>
                                                             <Pencil className="h-4 w-4 mr-2" />
-                                                            Rename
+                                                            Renomear
                                                         </DropdownMenuItem>
                                                         <DropdownMenuSeparator />
                                                         <DropdownMenuItem
@@ -396,7 +396,7 @@ export default function RunsPage() {
                                                             onClick={() => setDeleteConfirmId(session.session_id)}
                                                         >
                                                             <Trash2 className="h-4 w-4 mr-2" />
-                                                            Delete
+                                                            Apagar
                                                         </DropdownMenuItem>
                                                     </DropdownMenuContent>
                                                 </DropdownMenu>
@@ -410,7 +410,7 @@ export default function RunsPage() {
                     {totalCount !== null && (
                         <div className="flex items-center justify-between px-4 py-2 border-t text-xs text-muted-foreground">
                             <span>
-                                Showing {sessions.length} of {totalCount} sessions
+                                {sessions.length} de {totalCount} ciclos
                             </span>
                             {sessions.length < totalCount && (
                                 <Button
@@ -422,7 +422,7 @@ export default function RunsPage() {
                                     {isLoadingMore && (
                                         <Loader2 className="mr-2 h-3 w-3 animate-spin" />
                                     )}
-                                    Load more
+                                    Carregar mais
                                 </Button>
                             )}
                         </div>
@@ -433,14 +433,13 @@ export default function RunsPage() {
             <AlertDialog open={!!deleteConfirmId} onOpenChange={(open) => !open && setDeleteConfirmId(null)}>
                 <AlertDialogContent>
                     <AlertDialogHeader>
-                        <AlertDialogTitle>Delete Session</AlertDialogTitle>
+                        <AlertDialogTitle>Apagar ciclo</AlertDialogTitle>
                         <AlertDialogDescription>
-                            Are you sure you want to delete &quot;{deleteDisplayName}&quot;?
-                            This will remove the session and all its tasks from your history.
+                            Apagar &quot;{deleteDisplayName}&quot; tira a sessão e as tarefas deste histórico.
                         </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>
-                        <AlertDialogCancel>Cancel</AlertDialogCancel>
+                        <AlertDialogCancel>Cancelar</AlertDialogCancel>
                         <AlertDialogAction
                             onClick={(e) => {
                                 e.preventDefault();
@@ -449,7 +448,7 @@ export default function RunsPage() {
                             className="bg-red-600 hover:bg-red-700 focus:ring-red-600"
                             disabled={isDeleting}
                         >
-                            {isDeleting ? "Deleting..." : "Delete"}
+                            {isDeleting ? "Apagando..." : "Apagar"}
                         </AlertDialogAction>
                     </AlertDialogFooter>
                 </AlertDialogContent>
