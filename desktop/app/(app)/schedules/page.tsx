@@ -899,7 +899,7 @@ function ScheduleFormDialog({
         <Dialog open={open} onOpenChange={onOpenChange}>
             <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
                 <DialogHeader>
-                    <DialogTitle>{isEditing ? "Edit Schedule" : "Create Schedule"}</DialogTitle>
+                    <DialogTitle>{isEditing ? "Editar cadência" : "Nova cadência"}</DialogTitle>
                     <DialogDescription>
                         {isEditing
                             ? "Update the schedule configuration."
@@ -1064,7 +1064,7 @@ function ScheduleFormDialog({
                         </Button>
                         <Button type="submit" disabled={isSubmitting}>
                             {isSubmitting && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
-                            {isEditing ? "Save Changes" : "Create Schedule"}
+                            {isEditing ? "Salvar" : "Criar cadência"}
                         </Button>
                     </DialogFooter>
                 </form>
@@ -1092,7 +1092,12 @@ export default function SchedulesPage() {
             setSchedules(data.schedules || []);
             setTotalCount(data.total_count);
         } catch (err) {
-            setError(err instanceof Error ? err.message : "Failed to load schedules");
+            const message = err instanceof Error ? err.message : "";
+            setError(
+                message === "Failed to fetch"
+                    ? "O gateway não respondeu. A agenda aparece quando o harness está no ar."
+                    : message || "Não foi possível carregar a agenda",
+            );
         } finally {
             setIsLoading(false);
         }
@@ -1170,9 +1175,9 @@ export default function SchedulesPage() {
         <div className="h-full overflow-y-auto p-4 sm:p-8 space-y-6 sm:space-y-8">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
-                    <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">Schedules</h1>
+                    <h1 className="text-4xl">Agenda</h1>
                     <p className="text-muted-foreground text-sm sm:text-base">
-                        Manage your scheduled tasks and view execution history.
+                        Cadência da campanha: pesquisa, revisão de peça, relatório.
                     </p>
                 </div>
                 <div className="flex gap-2">
@@ -1183,11 +1188,11 @@ export default function SchedulesPage() {
                         disabled={isLoading}
                     >
                         <RefreshCw className={`h-4 w-4 ${isLoading ? "animate-spin" : ""}`} />
-                        <span className="hidden sm:inline ml-2">Refresh</span>
+                        <span className="hidden sm:inline ml-2">Atualizar</span>
                     </Button>
                     <Button size="sm" onClick={() => setIsFormOpen(true)}>
                         <Plus className="h-4 w-4" />
-                        <span className="hidden sm:inline ml-2">Create</span>
+                        <span className="hidden sm:inline ml-2">Nova cadência</span>
                     </Button>
                 </div>
             </div>
@@ -1197,7 +1202,7 @@ export default function SchedulesPage() {
                     <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
                     <Input
                         type="search"
-                        placeholder="Search schedules..."
+                        placeholder="Buscar na agenda..."
                         className="pl-8"
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
@@ -1270,13 +1275,13 @@ export default function SchedulesPage() {
                                     <tr>
                                         <td colSpan={7} className="p-8 text-center text-muted-foreground">
                                             {searchQuery ? (
-                                                "No schedules match your search"
+                                                "Nenhuma cadência nesta busca"
                                             ) : (
                                                 <div className="space-y-3">
-                                                    <p>No schedules yet.</p>
+                                                    <p>Nenhuma cadência ainda.</p>
                                                     <Button size="sm" onClick={() => setIsFormOpen(true)}>
                                                         <Plus className="h-4 w-4 mr-2" />
-                                                        Create your first schedule
+                                                        Criar a primeira
                                                     </Button>
                                                 </div>
                                             )}

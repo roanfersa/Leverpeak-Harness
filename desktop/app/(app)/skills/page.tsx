@@ -51,7 +51,7 @@ export default function SkillsPage() {
     const [isLoading, setIsLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const [searchQuery, setSearchQuery] = useState("");
-    const [activeCategory, setActiveCategory] = useState<string | null>(null);
+    const [activeCategory, setActiveCategory] = useState<string | null>("campanha");
     const [expandedSkill, setExpandedSkill] = useState<string | null>(null);
     const [skillDetail, setSkillDetail] = useState<SkillDetail | null>(null);
     const [isLoadingDetail, setIsLoadingDetail] = useState(false);
@@ -63,17 +63,20 @@ export default function SkillsPage() {
         setIsLoading(true);
         setError(null);
         try {
-            const data = await listSkills(activeCategory || undefined);
+            const data = await listSkills();
             setSkills(data.skills || []);
-            if (!activeCategory) {
-                setCategories(data.categories || []);
-            }
+            setCategories(data.categories || []);
         } catch (err) {
-            setError(err instanceof Error ? err.message : "Failed to load skills");
+            const message = err instanceof Error ? err.message : "";
+            setError(
+                message === "Failed to fetch"
+                    ? "O gateway não respondeu. Os playbooks de campanha aparecem quando o harness está no ar."
+                    : message || "Não foi possível carregar os playbooks",
+            );
         } finally {
             setIsLoading(false);
         }
-    }, [activeCategory]);
+    }, []);
 
     useEffect(() => {
         fetchSkills();
@@ -108,10 +111,12 @@ export default function SkillsPage() {
 
     const handleUseSkill = (skillName: string) => {
         dispatch(setSelectedSkill(skillName));
-        router.push("/run-detail?session_id=new");
+        router.push(`/mesa?playbook=${encodeURIComponent(skillName)}`);
     };
 
+    const categoryOptions = Array.from(new Set(["campanha", ...categories]));
     const filteredSkills = skills.filter((skill) => {
+        if (activeCategory && (skill.category || "") !== activeCategory) return false;
         const q = searchQuery.toLowerCase();
         return (
             (skill.name || "").toLowerCase().includes(q) ||
@@ -124,9 +129,9 @@ export default function SkillsPage() {
         <div className="h-full overflow-y-auto p-4 sm:p-8 space-y-6 sm:space-y-8">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
-                    <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">Skills</h1>
+                    <h1 className="text-4xl">Playbooks</h1>
                     <p className="text-muted-foreground text-sm sm:text-base">
-                        Browse and invoke reusable agent skills.
+                        Campanha em destaque. Os de engenharia continuam na lista Todos.
                     </p>
                 </div>
                 <Button
@@ -136,7 +141,7 @@ export default function SkillsPage() {
                     disabled={isLoading}
                 >
                     <RefreshCw className={`h-4 w-4 ${isLoading ? "animate-spin" : ""}`} />
-                    <span className="hidden sm:inline ml-2">Refresh</span>
+                    <span className="hidden sm:inline ml-2">Atualizar</span>
                 </Button>
             </div>
 
@@ -146,22 +151,22 @@ export default function SkillsPage() {
                     <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
                     <Input
                         type="search"
-                        placeholder="Search skills..."
+                        placeholder="Buscar playbooks..."
                         className="pl-8"
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
                     />
                 </div>
-                {categories.length > 0 && (
+                {categoryOptions.length > 0 && (
                     <div className="flex flex-wrap gap-2">
                         <Button
                             variant={activeCategory === null ? "default" : "outline"}
                             size="sm"
                             onClick={() => setActiveCategory(null)}
                         >
-                            All
+                            Todos
                         </Button>
-                        {categories.map((cat) => (
+                        {categoryOptions.map((cat) => (
                             <Button
                                 key={cat}
                                 variant={activeCategory === cat ? "default" : "outline"}
@@ -197,7 +202,7 @@ export default function SkillsPage() {
                             fetchSkills();
                         }}
                     >
-                        Retry
+                        Tentar de novo
                     </Button>
                 </div>
             )}
@@ -209,8 +214,8 @@ export default function SkillsPage() {
             ) : filteredSkills.length === 0 ? (
                 <div className="text-center py-12 text-muted-foreground">
                     {searchQuery || activeCategory
-                        ? "No skills match your search."
-                        : "No skills available. Add skill YAML files to the skills directory."}
+                        ? "Nenhum playbook nesta busca. O gateway precisa estar no ar para listar os arquivos de campanha."
+                        : "Nenhum playbook disponível."}
                 </div>
             ) : (
                 <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -291,13 +296,13 @@ export default function SkillsPage() {
                                                 <div className="grid gap-3 text-sm sm:grid-cols-2">
                                                     {detail.requires_role && (
                                                         <div>
-                                                            <span className="text-muted-foreground">Role:</span>{" "}
+                                                            <span className="text-muted-foreground">Papel:</span>{" "}
                                                             <span className="font-medium">{detail.requires_role}</span>
                                                         </div>
                                                     )}
                                                     {detail.budget_max !== undefined && detail.budget_max > 0 && (
                                                         <div>
-                                                            <span className="text-muted-foreground">Budget max:</span>{" "}
+                                                            <span className="text-muted-foreground">Teto:</span>{" "}
                                                             <span className="font-medium">{detail.budget_max} tokens</span>
                                                         </div>
                                                     )}
@@ -339,14 +344,14 @@ export default function SkillsPage() {
                                                         disabled={!skill.enabled}
                                                     >
                                                         <Play className="h-4 w-4 mr-2" />
-                                                        Use this skill
+                                                        Abrir na mesa
                                                     </Button>
                                                 </div>
                                             </>
                                             );
                                         })() : (
                                             <p className="text-sm text-muted-foreground">
-                                                Failed to load skill details.
+                                                Não foi possível ler este playbook.
                                             </p>
                                         )}
                                     </CardContent>

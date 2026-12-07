@@ -1,462 +1,131 @@
-# Revo — Production AI Agents That Actually Work
+# Leverpeak
 
-[![Documentation](https://img.shields.io/badge/docs-getrevo.com.br-blue.svg)](https://docs.getrevo.com.br)
-[![Docker Hub](https://img.shields.io/badge/Docker%20Hub-leverpeak%2Frevo-blue.svg)](https://hub.docker.com/u/leverpeak)
-[![Go Version](https://img.shields.io/badge/Go-1.24%2B-blue.svg)](https://golang.org/)
-[![Rust](https://img.shields.io/badge/Rust-stable-orange.svg)](https://www.rust-lang.org/)
+Mesa de campanha para um time de aquisição. O brief, a voz, as peças, o custo do ciclo e a confirmação antes de publicar ficam na mesma superfície. Por baixo, um harness de agentes com execução durável, teto de tokens e sandbox.
 
-Ship reliable AI agents to production. Multi-strategy orchestration, swarm collaboration, token budget control, human approval workflows, and time-travel debugging — all built in. **<a href="https://getrevo.com.br" target="_blank">Live Demo</a>**
+## Mesa
 
-## Why Revo?
+A interface fica em `desktop/`. A home é `/mesa`.
 
-| The Problem | Revo's Solution |
-|---|---|
-| *Agents fail silently?* | Temporal workflows with time-travel debugging — replay any execution step-by-step |
-| *Costs spiral out of control?* | Hard token budgets per task/agent with automatic model fallback |
-| *No visibility into what happened?* | Real-time event streaming, Prometheus metrics, OpenTelemetry tracing |
-| *Security concerns?* | WASI sandbox for code execution, OPA policies, multi-tenant isolation |
-| *Vendor lock-in?* | Works with OpenAI, Anthropic, Google, DeepSeek, xAI, local models via Ollama |
+| Ação | Playbook | Papel no harness |
+|------|----------|------------------|
+| Pesquisa | `pesquisa-campanha` | `research` |
+| Copy | `copy-campanha` | `writer` |
+| Crítica | `critica-campanha` | `critic` |
+| Publicar | `publicar-campanha` | `writer`, com confirmação na mesa antes do envio |
 
-## Quick Start
+O brief e a voz ficam no navegador (Dexie), ligados à sessão. O pedido segue para `POST /api/v1/tasks` com o playbook no campo `skill`. O gateway aplica o prompt, o papel e o teto de tokens. O canal de execução continua em `/run-detail`.
 
-### Prerequisites
+Publicar não dispara sozinho. A mesa pede confirmação e só então envia a tarefa. O modelo recebe a instrução de entregar a peça final e parar.
 
-- Docker and Docker Compose
-- An API key for at least one LLM provider (OpenAI, Anthropic, etc.)
+## Subir a mesa
 
-### One-Command Install
+O desktop fala com o gateway em `http://localhost:8080`. Suba o harness antes.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/roanfersa/Leverpeak-Harness/main/scripts/install.sh | bash
+cd desktop
+npm install
+npm run dev
 ```
 
-This downloads config, prompts for API keys, pulls Docker images, and starts services.
+Abra `http://localhost:3000`. A raiz redireciona para `/mesa`.
 
-**Required API Keys** (choose one):
-- OpenAI: `OPENAI_API_KEY=sk-...`
-- Anthropic: `ANTHROPIC_API_KEY=sk-ant-...`
-- Or any OpenAI-compatible endpoint
-
-**Optional but recommended:**
-- Web Search: `SERPAPI_API_KEY=...` ([serpapi.com](https://serpapi.com))
-- Web Fetch: `FIRECRAWL_API_KEY=...` ([firecrawl.dev](https://firecrawl.dev))
-
-> **Building from source?** See [Development](#development) below.
->
-> **Platform-specific guides:** [Ubuntu](docs/ubuntu-quickstart.md) | [Rocky Linux](docs/rocky-linux-quickstart.md) | [Windows](docs/windows-setup-guide-en.md) | [Windows (中文)](docs/windows-setup-guide-cn.md)
-
-### Your First Agent
-
-Revo provides multiple ways to interact with AI agents:
-
-#### REST API
+App nativo, quando quiser o binário:
 
 ```bash
-# Submit a task
-curl -X POST http://localhost:8080/api/v1/tasks \
-  -H "Content-Type: application/json" \
-  -d '{"query": "What is the capital of France?", "session_id": "demo"}'
-
-# Stream events in real-time
-curl -N "http://localhost:8080/api/v1/stream/sse?workflow_id=<task_id>"
+cd desktop
+npm install
+npm run tauri:build
 ```
 
-#### Python SDK
+## Subir o harness
 
-```bash
-pip install revo-sdk
-```
-
-```python
-from revo import RevoClient
-
-with RevoClient(base_url="http://localhost:8080") as client:
-    handle = client.submit_task("What is the capital of France?", session_id="demo")
-    result = client.wait(handle.task_id)
-    print(result.result)
-```
-
-See [Python SDK Documentation](https://pypi.org/project/revo-sdk/).
-
-#### OpenAI-Compatible API
-
-```bash
-# Drop-in replacement for OpenAI API
-export OPENAI_API_BASE=http://localhost:8080/v1
-# Your existing OpenAI code works unchanged
-```
-
-#### Desktop App
-
-Download from [GitHub Releases](https://github.com/roanfersa/Leverpeak-Harness/releases/latest) (macOS, Windows, Linux), or build from source:
-
-```bash
-cd desktop && npm install && npm run tauri:build
-```
-
-See [Desktop App Guide](desktop/README.md).
-
-## Architecture
-
-```
-Client --> Gateway (Go) --> Orchestrator (Go) --> Agent Core (Rust) --> LLM Service (Python) --> Providers
-             |                    |                      |                      |
-             | Auth/Rate limit    | Temporal workflows    | WASI sandbox         | Tool execution
-             |                    | Budget management     | Token enforcement    | Agent loop
-             |                    | Complexity routing    | Circuit breaker      | Context management
-             v                    v                       v                      v
-           PostgreSQL          Temporal                 Redis              Tool Adapters
-```
-
-### Core Services
-
-| Service | Language | Port | Role |
-|---------|----------|------|------|
-| **Gateway** | Go | 8080 | REST API, auth (JWT/API key), rate limiting |
-| **Orchestrator** | Go | 50052 | Temporal workflows, task decomposition, budget management |
-| **Agent Core** | Rust | 50051 | Enforcement gateway, WASI sandbox, token counting |
-| **LLM Service** | Python | 8000 | Provider abstraction, MCP tools, agent loop |
-| **Playwright** | Python | 8002 | Browser automation for web scraping |
-
-### Execution Strategies
-
-Tasks are automatically routed based on complexity:
-
-| Strategy | Trigger | Use Case |
-|----------|---------|----------|
-| **Simple** | Complexity < 0.3 | Single-agent, direct response |
-| **DAG** | Multi-step tasks (default) | Fan-out/fan-in with dependency tracking |
-| **ReAct** | Iterative reasoning | Reasoning + tool use loops |
-| **Research** | Multi-step research | Tiered models for cost optimization (50-70% reduction) |
-| **Exploratory** | Tree-of-Thoughts | Parallel hypothesis exploration |
-| **Browser Use** | Web interaction tasks | Playwright-backed browsing agent |
-| **Domain Analysis** | Specialized analysis | Domain-specific deep research |
-| **Swarm** | Autonomous teams | Lead-orchestrated multi-agent with convergence detection |
-
-## Core Capabilities
-
-### Research Workflows
-```bash
-curl -X POST http://localhost:8080/api/v1/tasks \
-  -H "Content-Type: application/json" \
-  -d '{
-    "query": "Compare renewable energy adoption in EU vs US",
-    "context": {"force_research": true, "research_strategy": "deep"}
-  }'
-```
-
-### Swarm Multi-Agent
-```bash
-curl -X POST http://localhost:8080/api/v1/tasks \
-  -H "Content-Type: application/json" \
-  -d '{
-    "query": "Analyze this dataset from multiple perspectives",
-    "context": {"force_swarm": true}
-  }'
-```
-
-### Skills System
-```bash
-curl http://localhost:8080/api/v1/skills           # List skills
-curl -X POST http://localhost:8080/api/v1/tasks \
-  -H "Content-Type: application/json" \
-  -d '{"query": "Review the auth module", "skill": "code-review", "session_id": "review-123"}'
-```
-
-Create custom skills in `config/skills/user/` (create the directory if it doesn't exist — it's gitignored). See [Skills System](docs/skills-system.md).
-
-### Human-in-the-Loop Approval
-
-Enable approval gates via OPA policy or workflow templates with `require_approval: true`. Approvals route to connected daemon clients via WebSocket.
-
-```bash
-# Submit an approval decision
-curl -X POST http://localhost:8080/api/v1/approvals/decision \
-  -H "Content-Type: application/json" \
-  -d '{"workflow_id": "<workflow_id>", "approval_id": "<approval_id>", "approved": true}'
-```
-
-### Session Continuity
-```bash
-curl -X POST http://localhost:8080/api/v1/tasks \
-  -H "Content-Type: application/json" \
-  -d '{"query": "What is GDP?", "session_id": "econ-101"}'
-# Follow-up remembers context
-curl -X POST http://localhost:8080/api/v1/tasks \
-  -H "Content-Type: application/json" \
-  -d '{"query": "How does it relate to inflation?", "session_id": "econ-101"}'
-```
-
-### Scheduled Tasks
-```bash
-curl -X POST http://localhost:8080/api/v1/schedules \
-  -H "Content-Type: application/json" \
-  -d '{"name": "Daily Analysis", "cron_expression": "0 9 * * *", "task_query": "Analyze market trends"}'
-```
-
-### Token Budget Control
-```bash
-curl -X POST http://localhost:8080/api/v1/tasks \
-  -H "Content-Type: application/json" \
-  -d '{
-    "query": "Generate a market report",
-    "context": {"budget_max": 5000}
-  }'
-```
-
-### Time-Travel Debugging
-```bash
-./scripts/replay_workflow.sh task-prod-failure-123
-```
-
-### 10+ LLM Providers
-- **Anthropic**: Claude Opus 4.6, Sonnet 4.6, Haiku 4.5
-- **OpenAI**: GPT-5.1, GPT-5 mini, GPT-5 nano
-- **Google**: Gemini 2.5 Pro, Gemini 2.5 Flash, Gemini 3 Pro Preview
-- **xAI**: Grok 4 (reasoning & non-reasoning), Grok 3 Mini
-- **DeepSeek**: DeepSeek Chat, DeepSeek Reasoner
-- **MiniMax**: M3, M2.7, M2.7-highspeed
-- **Groq**: Llama, Mixtral (ultra-fast inference)
-- **Others**: Qwen, Meta (Llama 4), Zhipu (GLM), Kimi
-- **Local**: Ollama, LM Studio, vLLM — any OpenAI-compatible endpoint
-- Automatic failover between providers
-
-## API Endpoints
-
-| Endpoint | Orchestrator? | Format | Use Case |
-|----------|:---:|--------|----------|
-| `POST /v1/chat/completions` | Yes | OpenAI-compatible | Apps using OpenAI SDK |
-| `POST /v1/completions` | No (proxy) | OpenAI-compatible | Thin LLM proxy |
-| `POST /api/v1/tasks` | Yes | Revo native (sync) | Full orchestrator pipeline |
-| `POST /api/v1/tasks/stream` | Yes | Revo native (SSE) | Streaming orchestration |
-
-**Tool Execution:** `GET /api/v1/tools`, `POST /api/v1/tools/{name}/execute`
-
-**Auth:** `GET /api/v1/auth/me`, `POST /api/v1/auth/refresh-key`, `GET/POST/DELETE /api/v1/auth/api-keys`
-
-**Sessions:** `GET/PATCH/DELETE /api/v1/sessions/{id}`, history, events, files
-
-**Task Control:** `POST /api/v1/tasks/{id}/cancel|pause|resume`, `GET .../control-state|events|timeline`
-
-**Schedules:** Full CRUD at `/api/v1/schedules`, plus `pause`, `resume`, `runs`
-
-**Real-Time:** `GET /api/v1/stream/sse`, `GET /api/v1/stream/ws`, `WS /v1/ws/messages` (daemon)
-
-## Project Structure
-
-```
-revo/
-├── go/orchestrator/          # Temporal workflows, budget manager, gateway
-│   ├── cmd/gateway/          # REST API gateway (auth, rate limiting)
-│   └── internal/             # Workflows, strategies, activities
-├── rust/agent-core/          # Enforcement gateway, WASI sandbox
-├── python/llm-service/       # LLM providers, MCP tools, agent loop
-├── desktop/                  # Tauri + Next.js desktop application
-├── clients/python/           # Python SDK
-├── protos/                   # Shared protobuf definitions
-├── config/                   # YAML configuration files
-├── deploy/compose/           # Docker Compose for local dev + release
-├── migrations/               # PostgreSQL schema migrations
-├── scripts/                  # Automation and helper scripts
-└── docs/                     # Architecture and API documentation
-```
-
-### Configuration
-
-| File | Purpose |
-|------|---------|
-| `.env` | API keys, runtime settings |
-| `config/revo.yaml` | Feature flags, auth, tracing |
-| `config/models.yaml` | LLM providers, pricing, capabilities |
-| `config/features.yaml` | Workflow settings, execution modes |
-| `config/openai_models.yaml` | Custom `revo-*` model names for OpenAI-compatible API |
-| `config/research_strategies.yaml` | Research strategy model tiers |
-
-### Service Ports (Local Development)
-
-| Service | Port | Protocol |
-|---------|------|----------|
-| Gateway | 8080 | HTTP |
-| Orchestrator | 50052 (gRPC), 8081 (health) | gRPC/HTTP |
-| Agent Core | 50051 | gRPC |
-| LLM Service | 8000 | HTTP |
-| Temporal | 7233 (gRPC), 8088 (UI) | gRPC/HTTP |
-| PostgreSQL | 5432 | TCP |
-| Redis | 6379 | TCP |
-
-## Development
-
-### Building from Source
+Pré-requisitos: Docker, Docker Compose e uma chave de pelo menos um provedor de modelo.
 
 ```bash
 git clone https://github.com/roanfersa/Leverpeak-Harness.git
-cd Revo
-make setup                              # Create .env + generate protobuf stubs
-vim .env                                # Add your API key
-./scripts/setup_python_wasi.sh          # Download Python WASI interpreter
-make dev                                # Start all services
-make smoke                              # Run E2E smoke tests
+cd Leverpeak-Harness
+make setup
 ```
 
-### Development Commands
+Edite `.env` com a chave (`OPENAI_API_KEY` ou `ANTHROPIC_API_KEY`). Busca e leitura de página são opcionais (`SERPAPI_API_KEY`, `FIRECRAWL_API_KEY`).
 
 ```bash
-make dev      # Start all services
-make smoke    # E2E smoke tests
-make ci       # Full CI suite
-make proto    # Regenerate protobuf files
-make lint     # Run linters
-make logs     # View service logs
-make down     # Stop all services
+./scripts/setup_python_wasi.sh
+make dev
+make smoke
 ```
 
-### Browser Automation (Optional)
-
-The Playwright service enables browser automation workflows (3.4GB image with Chromium). It is **not started by default**. To enable it:
+`make dev` sobe a stack sem o perfil de browser. Playwright entra com:
 
 ```bash
-# Development
 docker compose -f deploy/compose/docker-compose.yml --profile browser up -d
-
-# Pre-built images
-docker compose -f deploy/compose/docker-compose.release.yml --profile browser up -d
 ```
 
-Test it with:
-```bash
-curl -X POST http://localhost:8080/api/v1/tasks \
-  -H "Content-Type: application/json" \
-  -d '{"query":"Go to https://example.com and get the page title","session_id":"test","context":{"role":"browser_use"}}'
-```
-
-### Using Pre-built Images
+Imagens já construídas, quando existirem no registry:
 
 ```bash
-cd Revo
-cp .env.example .env && vim .env
+cp .env.example .env
 docker compose -f deploy/compose/docker-compose.release.yml up -d
 ```
 
-## Troubleshooting
+### Portas locais
 
-### Health Checks
+| Serviço | Porta | Função |
+|---------|-------|--------|
+| Gateway | 8080 | HTTP, auth, API da mesa |
+| Orchestrator | 50052 (gRPC), 8081 (health) | Workflows Temporal, budget, roteamento |
+| Agent Core | 50051 | Enforcement e sandbox WASI |
+| LLM Service | 8000 | Provedores, tools, loop do agente |
+| Temporal | 7233 (gRPC), 8088 (UI) | Execução durável |
+| PostgreSQL | 5432 | Estado |
+| Redis | 6379 | Sessão e cache |
+
+Saúde:
 
 ```bash
-docker compose -f deploy/compose/docker-compose.yml ps
 curl http://localhost:8080/health
 curl http://localhost:8081/health
 ```
 
-### Common Issues
+Primeira tarefa, direto na API:
 
-**Services not starting:**
-- Check `.env` has required API keys
-- Ensure ports 8080, 8081, 50052 are not in use
-- Run `docker compose down && docker compose up -d` to recreate
-
-**Task execution fails:**
-- Verify LLM API key is valid
-- Check orchestrator logs: `docker compose logs -f orchestrator`
-
-**Out of memory:**
-- Reduce `WASI_MEMORY_LIMIT_MB` (default: 512)
-- Lower `HISTORY_WINDOW_MESSAGES` (default: 50)
-
-## FAQ
-
-### What is Revo?
-
-Revo is a **production-oriented multi-agent orchestration framework** built with Go, Rust, and Python. It focuses on reliability: Temporal workflows for fault tolerance, time-travel debugging, token budget control, human approval workflows, and WASI sandboxing for secure code execution.
-
-### How is Revo different from LangChain or CrewAI?
-
-| Framework | Focus | Key Differentiator |
-|-----------|-------|-------------------|
-| **Revo** | Production reliability | Temporal workflows, time-travel debugging, hard token budgets |
-| **LangChain** | LLM chains & RAG | Chain-of-thought composition, retrieval augmentation |
-| **CrewAI** | Role-playing agents | Multi-agent roles, task delegation |
-
-Revo is designed for **production deployment** with built-in observability, budget management, and workflow replay — not just prototyping.
-
-### What execution strategies are available?
-
-Revo automatically routes tasks based on complexity:
-
-- **Simple**: Single-agent direct response (complexity < 0.3)
-- **DAG**: Fan-out/fan-in with dependency tracking (default for multi-step)
-- **ReAct**: Reasoning + tool use loops
-- **Research**: Tiered models for 50-70% cost reduction
-- **Swarm**: Lead-orchestrated multi-agent teams
-- **Browser Use**: Playwright-backed web interaction
-
-### Which LLM providers are supported?
-
-Revo supports 10+ providers with automatic failover:
-
-- **Anthropic**: Claude Opus 4.6, Sonnet 4.6, Haiku 4.5
-- **OpenAI**: GPT-5.1, GPT-5 mini, GPT-5 nano
-- **Google**: Gemini 2.5 Pro, Gemini 2.5 Flash
-- **xAI**: Grok 4.1 (reasoning & non-reasoning)
-- **DeepSeek**, **MiniMax**, **Qwen**, **Kimi**
-- **Local**: Ollama, LM Studio, vLLM — any OpenAI-compatible endpoint
-
-### How do I install Revo?
-
-**One-command install:**
 ```bash
-curl -fsSL https://raw.githubusercontent.com/roanfersa/Leverpeak-Harness/main/scripts/install.sh | bash
+curl -X POST http://localhost:8080/api/v1/tasks \
+  -H "Content-Type: application/json" \
+  -d '{"query": "Qual é a capital da França?", "session_id": "demo"}'
 ```
 
-**Prerequisites:**
-- Docker and Docker Compose
-- An API key for at least one LLM provider
+## O que o harness faz
 
-### What is time-travel debugging?
-
-Time-travel debugging lets you replay any workflow execution step-by-step to understand failures or unexpected behavior:
-```bash
-./scripts/replay_workflow.sh task-prod-failure-123
+```
+Cliente --> Gateway (Go) --> Orchestrator (Go) --> Agent Core (Rust) --> LLM Service (Python)
 ```
 
-### How does token budget control work?
+O orchestrator usa Temporal. Tarefa simples vai para um agente. Tarefa com vários passos vai para um DAG. Swarm, pesquisa e browser existem como estratégias. O Supervisor está no código e não recebe tráfego: o roteador manda o fluxo múltiplo para o DAG.
 
-Set `budget_max` in context parameter per task. Revo enforces hard token limits and automatically falls back to cheaper models if budgets approach exhaustion.
+O cliente Python do harness continua no pacote `revo-sdk` em `clients/python`. Os nomes internos de módulo (`lib/revo`, imagens, task queue) permanecem. O que a pessoa vê na mesa é Leverpeak.
 
-### Can I use Revo with existing OpenAI SDKs?
+### Comandos
 
-Yes! Revo provides an OpenAI-compatible API endpoint:
 ```bash
-export OPENAI_API_BASE=http://localhost:8080/v1
-# Your existing OpenAI code works unchanged
+make dev      # sobe os serviços
+make down     # para e remove volumes
+make logs     # logs
+make proto    # regenera protobuf
+make ci       # build de Go, Rust e lint de Python
+make smoke    # smoke test
 ```
 
-### Where can I get help?
+Testes por linguagem:
 
-- **Documentation**: [docs.getrevo.com.br](https://docs.getrevo.com.br)
-- **GitHub Issues**: [github.com/roanfersa/Leverpeak-Harness/issues](https://github.com/roanfersa/Leverpeak-Harness/issues)
-- **Live Demo**: [getrevo.com.br](https://getrevo.com.br)
+```bash
+cd go/orchestrator && go test ./...
+cargo test --manifest-path rust/agent-core/Cargo.toml
+cd python/llm-service && python3 -m pytest -q
+```
 
-## Documentation
+Playbooks novos ficam em `config/skills/core/` com categoria `campanha`. Os playbooks de engenharia (`code-review`, `debugging`, `test-driven-dev`) continuam no disco e ficam fora do destaque da mesa.
 
-| Resource | Description |
-|----------|-------------|
-| [Official Docs](https://docs.getrevo.com.br) | Full documentation site |
-| [Architecture](docs/multi-agent-workflow-architecture.md) | System design deep-dive |
-| [Streaming APIs](docs/streaming-api.md) | SSE and WebSocket streaming |
-| [Skills System](docs/skills-system.md) | Custom skill development |
-| [Session Workspaces](docs/session-workspaces.md) | WASI sandbox guide |
-| [Extending Revo](docs/extending-revo.md) | Custom tools and templates |
-| [Swarm Agents](docs/swarm-agents.md) | Multi-agent collaboration |
+## Licença
 
-
-## License
-
-Proprietary software. Copyright (c) 2026 Leverpeak Lab. All rights reserved. See [LICENSE](LICENSE).
-
----
-
-<p align="center">
-  <b>Stop debugging AI failures. Start shipping reliable agents.</b><br><br>
-  <a href="https://github.com/roanfersa/Leverpeak-Harness">GitHub</a> ·
-  <a href="https://docs.getrevo.com.br">Docs</a>
-</p>
+Software proprietário. Copyright (c) 2026 Leverpeak Lab. Todos os direitos reservados. Veja [LICENSE](LICENSE).

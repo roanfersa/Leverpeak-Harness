@@ -4,12 +4,11 @@ import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2 } from "lucide-react";
 
-// OSS mode: Skip login, redirect to run page
 export default function LoginPage() {
     const router = useRouter();
 
     useEffect(() => {
-        router.replace("/run-detail?session_id=new");
+        router.replace("/mesa");
     }, [router]);
 
     return (

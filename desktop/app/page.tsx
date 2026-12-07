@@ -8,8 +8,7 @@ export default function Home() {
     const router = useRouter();
 
     useEffect(() => {
-        // OSS mode: Skip auth, go directly to run page
-        router.replace("/run-detail?session_id=new");
+        router.replace("/mesa");
     }, [router]);
 
     return (

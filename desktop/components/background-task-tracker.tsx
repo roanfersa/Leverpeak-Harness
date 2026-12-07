@@ -82,7 +82,7 @@ export function BackgroundTaskTracker() {
                         const notifBody = isCompleted
                             ? `Task completed: ${task.title || "Task completed"}`
                             : `Task failed: ${task.title || "Task failed"}`;
-                        await sendNotification("Revo Task Complete", notifBody);
+                        await sendNotification("Leverpeak", notifBody);
                     }
                 }
             } catch (error) {

@@ -52,7 +52,7 @@ export default function SettingsPage() {
                 }
             } catch (err) {
                 console.error("Failed to load user data:", err);
-                setError("Failed to load settings");
+                setError("Não foi possível carregar os ajustes");
             } finally {
                 setLoading(false);
             }
@@ -76,8 +76,7 @@ export default function SettingsPage() {
 
     const handleLogout = () => {
         logout();
-        // OSS mode: go back to run page (logout just clears local storage)
-        router.push("/run-detail?session_id=new");
+        router.push("/mesa");
     };
 
     const getTierInfo = (t: Tier) => {
@@ -122,7 +121,7 @@ export default function SettingsPage() {
                     <CardHeader>
                         <CardTitle className="flex items-center gap-2 text-destructive">
                             <AlertCircle className="h-5 w-5" />
-                            Error
+                            Erro
                         </CardTitle>
                         <CardDescription>{error}</CardDescription>
                     </CardHeader>
@@ -131,7 +130,7 @@ export default function SettingsPage() {
                             onClick={() => window.location.reload()}
                             className="w-full"
                         >
-                            Try Again
+                            Tentar de novo
                         </Button>
                     </CardContent>
                 </Card>
@@ -146,9 +145,9 @@ export default function SettingsPage() {
         <div className="flex-1 overflow-auto p-6">
             <div className="max-w-2xl mx-auto space-y-6">
                 <div>
-                    <h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
+                    <h1 className="text-4xl">Ajustes</h1>
                     <p className="text-muted-foreground">
-                        Manage your account and API access.
+                        Conta e chave de acesso ao gateway.
                     </p>
                 </div>
 
@@ -186,10 +185,10 @@ export default function SettingsPage() {
                     <CardHeader>
                         <CardTitle className="text-lg flex items-center gap-2">
                             <Key className="h-4 w-4" />
-                            API Key
+                            Chave de API
                         </CardTitle>
                         <CardDescription>
-                            Your API key for authenticating requests.
+                            A chave que o desktop usa para falar com o gateway.
                         </CardDescription>
                     </CardHeader>
                     <CardContent>
@@ -214,7 +213,7 @@ export default function SettingsPage() {
                             </div>
                         ) : (
                             <p className="text-sm text-muted-foreground">
-                                No API key found. Please log out and register again to get a new API key.
+                                Nenhuma chave neste navegador.
                             </p>
                         )}
                     </CardContent>
@@ -226,16 +225,16 @@ export default function SettingsPage() {
                         <CardHeader>
                             <CardTitle className="text-lg flex items-center gap-2">
                                 <Activity className="h-4 w-4" />
-                                Rate Limits
+                                Limites
                             </CardTitle>
                             <CardDescription>
-                                Request limits to ensure fair usage.
+                                Pedidos restantes nesta janela.
                             </CardDescription>
                         </CardHeader>
                         <CardContent>
                             <div className="grid grid-cols-2 gap-4">
                                 <div className="space-y-1">
-                                    <div className="text-sm text-muted-foreground">Per Minute</div>
+                                    <div className="text-sm text-muted-foreground">Por minuto</div>
                                     <div className="text-2xl font-semibold">
                                         {userInfo.rate_limits.minute?.remaining ?? 0}
                                         <span className="text-base font-normal text-muted-foreground">
@@ -244,7 +243,7 @@ export default function SettingsPage() {
                                     </div>
                                 </div>
                                 <div className="space-y-1">
-                                    <div className="text-sm text-muted-foreground">Per Hour</div>
+                                    <div className="text-sm text-muted-foreground">Por hora</div>
                                     <div className="text-2xl font-semibold">
                                         {userInfo.rate_limits.hour?.remaining ?? 0}
                                         <span className="text-base font-normal text-muted-foreground">

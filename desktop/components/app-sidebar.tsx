@@ -3,7 +3,7 @@
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname, useSearchParams } from "next/navigation";
-import { Plus, History, Sparkles, Microscope, Bot, Wand2, CalendarClock, Settings, LogOut, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
+import { History, Sparkles, Microscope, Bot, Wand2, CalendarClock, Settings, LogOut, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
 import { logout, getStoredUser } from "@/lib/auth";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { useEffect, useState, Suspense, useCallback, useRef } from "react";
@@ -120,7 +120,7 @@ function SidebarInner() {
       await deleteSession(deleteConfirmId);
       setRecentSessions(prev => prev.filter(s => s.session_id !== deleteConfirmId));
       if (currentSessionId === deleteConfirmId) {
-        router.push("/run-detail?session_id=new");
+        router.push("/mesa");
       }
     } catch (error) {
       console.error("Failed to delete session:", error);
@@ -143,7 +143,7 @@ function SidebarInner() {
       const data = await listSessions(10, 0);
       setRecentSessions(data.sessions || []);
     } catch (error) {
-      console.error("Failed to fetch recent sessions:", error);
+      console.warn(error instanceof Error ? error.message : "Falha ao listar ciclos");
     }
   }, []);
 
@@ -200,31 +200,31 @@ function SidebarInner() {
 
   const routes = [
     {
-      label: "New Task",
-      icon: Plus,
-      href: "/run-detail?session_id=new",
-      active: pathname.startsWith("/run-detail") && currentSessionId === "new",
+      label: "Mesa",
+      icon: Bot,
+      href: "/mesa",
+      active: pathname.startsWith("/mesa"),
     },
     {
-      label: "My Agents",
-      icon: Bot,
+      label: "Time",
+      icon: Sparkles,
       href: "/agents",
       active: pathname.startsWith("/agents"),
     },
     {
-      label: "Skills",
+      label: "Playbooks",
       icon: Wand2,
       href: "/skills",
       active: pathname.startsWith("/skills"),
     },
     {
-      label: "Schedules",
+      label: "Agenda",
       icon: CalendarClock,
       href: "/schedules",
       active: pathname.startsWith("/schedules"),
     },
     {
-      label: "Settings",
+      label: "Ajustes",
       icon: Settings,
       href: "/settings",
       active: pathname.startsWith("/settings"),
@@ -234,20 +234,19 @@ function SidebarInner() {
   return (
     <Sidebar>
       <SidebarHeader>
-        <Link href="/run-detail?session_id=new" onClick={handleNavClick} className="flex items-center gap-2 px-2 py-2 hover:opacity-80 transition-opacity">
+        <Link href="/mesa" onClick={handleNavClick} className="flex items-center gap-2 px-2 py-2 hover:opacity-80 transition-opacity">
           <Image 
             src="/app-icon.png" 
-            alt="Revo Agents" 
+            alt="Leverpeak" 
             width={28} 
             height={28}
             className="rounded-md"
             onError={(e) => {
-              // Hide image on error, text will show
               e.currentTarget.style.display = 'none';
             }}
           />
-          <h2 className="text-lg font-semibold tracking-tight">
-            Revo
+          <h2 className="text-lg tracking-tight">
+            Leverpeak
           </h2>
         </Link>
       </SidebarHeader>
@@ -269,13 +268,13 @@ function SidebarInner() {
           <SidebarGroup className="mt-4">
             <div className="flex items-center justify-between px-2">
               <SidebarGroupLabel className="text-xs text-muted-foreground p-0">
-                Recents
+                Ciclos
               </SidebarGroupLabel>
               <Link
                 href="/runs"
                 onClick={handleNavClick}
                 className="h-5 w-5 flex items-center justify-center rounded-md hover:bg-muted transition-colors"
-                title="View all sessions"
+                title="Ver ciclos"
               >
                 <History className="h-3 w-3 text-muted-foreground" />
               </Link>
@@ -291,7 +290,7 @@ function SidebarInner() {
                         ? session.latest_task_query.slice(0, 30) + "..."
                         : session.latest_task_query)
                     : null;
-                  const displayTitle = session.title || truncatedQuery || "New task...";
+                  const displayTitle = session.title || truncatedQuery || "Novo ciclo";
                   return (
                     <SidebarMenuItem key={session.session_id} className="group/menu-item">
                       <SidebarMenuButton asChild isActive={isActive} className="h-auto py-1.5">
@@ -336,7 +335,7 @@ function SidebarInner() {
                           <DropdownMenuContent side="right" align="start">
                             <DropdownMenuItem onClick={() => handleRenameStart(session)}>
                               <Pencil className="h-4 w-4 mr-2" />
-                              Rename
+                              Renomear
                             </DropdownMenuItem>
                             <DropdownMenuSeparator />
                             <DropdownMenuItem
@@ -344,7 +343,7 @@ function SidebarInner() {
                               onClick={() => setDeleteConfirmId(session.session_id)}
                             >
                               <Trash2 className="h-4 w-4 mr-2" />
-                              Delete
+                              Apagar
                             </DropdownMenuItem>
                           </DropdownMenuContent>
                         </DropdownMenu>
@@ -360,7 +359,7 @@ function SidebarInner() {
       <SidebarFooter>
         <div className="space-y-2">
           <div className="flex items-center justify-between px-2 py-2">
-            <span className="text-sm">Theme</span>
+            <span className="text-sm">Tema</span>
             <ThemeToggle />
           </div>
           {/* Show logout only if authenticated (not using dev X-User-Id) */}
@@ -370,7 +369,7 @@ function SidebarInner() {
               className="flex w-full items-center gap-2 px-2 py-2 text-sm text-muted-foreground hover:text-foreground hover:bg-muted rounded-md transition-colors"
             >
               <LogOut className="h-4 w-4" />
-              <span>Sign out</span>
+              <span>Sair</span>
             </button>
           )}
         </div>
@@ -379,14 +378,13 @@ function SidebarInner() {
       <AlertDialog open={!!deleteConfirmId} onOpenChange={(open) => !open && setDeleteConfirmId(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete Session</AlertDialogTitle>
+            <AlertDialogTitle>Apagar ciclo</AlertDialogTitle>
             <AlertDialogDescription>
-              Are you sure you want to delete &quot;{deleteDisplayName}&quot;?
-              This will remove the session and all its tasks from your history.
+              Apagar &quot;{deleteDisplayName}&quot; tira a sessão e as tarefas deste histórico.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
             <AlertDialogAction
               onClick={(e) => {
                 e.preventDefault();
@@ -395,7 +393,7 @@ function SidebarInner() {
               className="bg-red-600 hover:bg-red-700 focus:ring-red-600"
               disabled={isDeleting}
             >
-              {isDeleting ? "Deleting..." : "Delete"}
+              {isDeleting ? "Apagando..." : "Apagar"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

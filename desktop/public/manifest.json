@@ -1,11 +1,11 @@
 {
-  "name": "Revo - Production AI Agents",
-  "short_name": "Revo",
-  "description": "Multi-agent AI orchestration platform that actually works",
-  "start_url": "/",
+  "name": "Leverpeak",
+  "short_name": "Leverpeak",
+  "description": "Mesa de campanha para um time de aquisição",
+  "start_url": "/mesa",
   "display": "standalone",
-  "background_color": "#0a0a0a",
-  "theme_color": "#3B82F6",
+  "background_color": "#f6f1e7",
+  "theme_color": "#7a4a32",
   "icons": [
     {
       "src": "/app-icon.png",
@@ -15,4 +15,3 @@
     }
   ]
 }
-

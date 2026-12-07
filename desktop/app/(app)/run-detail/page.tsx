@@ -14,6 +14,7 @@ import { ArrowLeft, Loader2, Sparkles, Microscope, Eye, EyeOff, Globe, FolderOpe
 import { RadarCanvas, RadarBridge } from "@/components/radar";
 import { WorkspacePanel } from "@/components/workspace-panel";
 import { SwarmTaskBoard } from "@/components/swarm-task-board";
+import { SessionCost } from "@/components/session-cost";
 import { BrowserModeIndicator, BrowserLimitationsBanner } from "@/components/browser-mode-indicator";
 import Link from "next/link";
 import { Suspense, useEffect, useState, useRef, useCallback, useMemo } from "react";
@@ -1730,7 +1731,7 @@ function RunDetailContent() {
                 <div className="text-center space-y-4">
                     <Loader2 className="h-8 w-8 animate-spin mx-auto text-primary" />
                     <div>
-                        <h2 className="text-xl font-semibold">Loading session...</h2>
+                        <h2 className="text-xl">Carregando o ciclo…</h2>
                     </div>
                 </div>
             </div>
@@ -1742,10 +1743,10 @@ function RunDetailContent() {
             <div className="flex items-center justify-center h-screen">
                 <div className="text-center space-y-4">
                     <div className="text-red-500 text-5xl mb-4">⚠️</div>
-                    <h2 className="text-2xl font-bold">Failed to load session</h2>
+                    <h2 className="text-2xl">Não foi possível abrir o ciclo</h2>
                     <p className="text-muted-foreground">{error}</p>
                     <Button asChild>
-                        <Link href="/runs">Go Back</Link>
+                        <Link href="/mesa">Voltar à mesa</Link>
                     </Button>
                 </div>
             </div>
@@ -1757,32 +1758,31 @@ function RunDetailContent() {
             {/* Header */}
             <header className="flex h-14 items-center justify-between gap-2 border-b px-3 sm:px-6 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60 shrink-0 overflow-hidden">
                 <div className="flex items-center gap-2 sm:gap-4 min-w-0 flex-1">
-                    {!isNewSession && (
-                        <Button variant="ghost" size="icon" asChild className="shrink-0">
-                            <Link href="/runs">
-                                <ArrowLeft className="h-4 w-4" />
-                            </Link>
-                        </Button>
-                    )}
+                    <Button variant="ghost" size="sm" asChild className="shrink-0">
+                        <Link href={actualSessionId ? `/mesa?session_id=${actualSessionId}` : "/mesa"}>
+                            <ArrowLeft className="h-4 w-4" />
+                            <span className="hidden sm:inline">Mesa</span>
+                        </Link>
+                    </Button>
                     {!isNewSession && (
                         <div className="min-w-0 flex-1 flex items-center gap-2">
-                            <h1 className="text-base sm:text-lg font-semibold truncate" title={sessionTitle || `Session ${sessionId?.slice(0, 8)}...`}>
-                                {sessionTitle || `Session ${sessionId?.slice(0, 8)}...`}
+                            <h1 className="text-base sm:text-lg truncate" title={sessionTitle || `Sessão ${sessionId?.slice(0, 8)}...`}>
+                                {sessionTitle || `Sessão ${sessionId?.slice(0, 8)}...`}
                             </h1>
                             {isPaused && (
                                 <Badge variant="outline" className="bg-amber-50 dark:bg-amber-900/20 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800 text-xs shrink-0">
-                                    Paused
+                                    Pausado
                                 </Badge>
                             )}
                             {isCancelling && (
                                 <Badge variant="outline" className="bg-red-50 dark:bg-red-900/20 text-red-700 dark:text-red-300 border-red-200 dark:border-red-800 text-xs shrink-0">
                                     <Loader2 className="h-3 w-3 animate-spin mr-1" />
-                                    Cancelling...
+                                    Cancelando…
                                 </Badge>
                             )}
                             {isCancelled && !isCancelling && (
                                 <Badge variant="outline" className="bg-red-50 dark:bg-red-900/20 text-red-700 dark:text-red-300 border-red-200 dark:border-red-800 text-xs shrink-0">
-                                    Cancelled
+                                    Cancelado
                                 </Badge>
                             )}
                             {browserMode && (
@@ -1800,6 +1800,7 @@ function RunDetailContent() {
                     )}
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
+                    <SessionCost sessionId={actualSessionId} compact />
                     <Select
                         value={selectedAgent}
                         onValueChange={(val) => dispatch(setSelectedAgent(val as AgentSelection))}
@@ -1811,19 +1812,19 @@ function RunDetailContent() {
                             <SelectItem value="normal">
                                 <div className="flex items-center gap-2">
                                     <Sparkles className="h-4 w-4 text-amber-500" />
-                                    Everyday Agent
+                                    Conversa
                                 </div>
                             </SelectItem>
                             <SelectItem value="deep_research">
                                 <div className="flex items-center gap-2">
                                     <Microscope className="h-4 w-4 text-violet-500" />
-                                    Deep Research
+                                    Pesquisa
                                 </div>
                             </SelectItem>
                             <SelectItem value="browser_use">
                                 <div className="flex items-center gap-2">
                                     <Globe className="h-4 w-4 text-blue-500" />
-                                    Web Automation
+                                    Navegador
                                 </div>
                             </SelectItem>
                         </SelectContent>
@@ -1857,10 +1858,10 @@ function RunDetailContent() {
                         <div className="px-4 pt-4 shrink-0 flex items-center justify-between gap-4">
                             <TabsList>
                                 <TabsTrigger value="conversation">
-                                    Conversation
+                                    Conversa
                                 </TabsTrigger>
                                 <TabsTrigger value="summary">
-                                    Summary
+                                    Resumo
                                 </TabsTrigger>
                             </TabsList>
                             <div className="flex items-center gap-2">
@@ -1872,7 +1873,7 @@ function RunDetailContent() {
                                         className="gap-2"
                                     >
                                         {showTimeline ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                                        {showTimeline ? "Hide Timeline" : "Show Timeline"}
+                                        {showTimeline ? "Ocultar linha" : "Linha do tempo"}
                                     </Button>
                                 )}
                                 {actualSessionId && (
@@ -1886,7 +1887,7 @@ function RunDetailContent() {
                                         }}
                                     >
                                         <FolderOpen className="h-4 w-4" />
-                                        Workspace
+                                        Kit
                                     </Button>
                                 )}
                             </div>
