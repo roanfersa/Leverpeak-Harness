@@ -71,7 +71,7 @@ export function RunDialog({ scenarioName, triggerButton }: RunDialogProps) {
                 <DialogHeader>
                     <DialogTitle>Run {scenarioName}</DialogTitle>
                     <DialogDescription>
-                        Enter your query to submit to Revo.
+                        O pedido entra na mesa pelo gateway.
                     </DialogDescription>
                 </DialogHeader>
                 <div className="grid gap-4 py-4">

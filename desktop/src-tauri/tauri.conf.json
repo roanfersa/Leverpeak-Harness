@@ -1,6 +1,6 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-  "productName": "Revo",
+  "productName": "Leverpeak",
   "version": "0.3.1",
   "identifier": "com.leverpeak.revo",
   "build": {
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "Revo",
+        "title": "Leverpeak",
         "width": 1200,
         "height": 800,
         "resizable": true,
