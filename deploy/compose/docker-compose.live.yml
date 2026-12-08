@@ -1,0 +1,79 @@
+# Leverpeak live mode on the Mac, published through a Cloudflare Tunnel.
+# Use scripts/leverpeak/live.sh instead of calling this file directly:
+#
+#   scripts/leverpeak/live.sh up     # live mode
+#   scripts/leverpeak/live.sh dev    # back to local development
+#
+# What it changes on top of docker-compose.yml:
+#   - Nothing listens on the Mac's network. cloudflared opens an outbound
+#     connection to Cloudflare and hands requests to Caddy inside Docker.
+#   - Caddy forwards only the four routes the site needs (live/Caddyfile).
+#   - No other port is published: gateway, orchestrator, Postgres, Redis,
+#     Temporal and the Temporal UI (not started) stay inside Docker.
+#   - Auth is on in both places: GATEWAY_SKIP_AUTH=0 in the gateway, and the
+#     orchestrator reads live/revo.yaml (skip_auth: false, no sign-up), which
+#     live.sh generates from config/revo.yaml.
+#   - Secrets and limits come from .env.live (live.sh setup writes it).
+#
+# Needs Docker Compose 2.24+ (for !reset).
+
+services:
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN:?run scripts/leverpeak/live.sh setup first}
+    depends_on:
+      caddy:
+        condition: service_started
+    networks: [revo-net]
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    volumes:
+      - ./live/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      gateway:
+        condition: service_healthy
+    networks: [revo-net]
+
+  gateway:
+    ports: !reset []
+    environment:
+      - ENVIRONMENT=prod
+      - GATEWAY_SKIP_AUTH=0
+      - LEVERPEAK_CLAUDE_ONLY=1
+
+  orchestrator:
+    ports: !reset []
+    environment:
+      - JWT_SECRET=${JWT_SECRET:?run scripts/leverpeak/live.sh setup first}
+    volumes:
+      - ./live/revo.yaml:/app/config/revo.yaml:ro
+
+  agent-core:
+    ports: !reset []
+
+  llm-service:
+    ports: !reset []
+
+  postgres:
+    ports: !reset []
+
+  redis:
+    ports: !reset []
+
+  temporal:
+    ports: !reset []
+
+  temporal-ui:
+    ports: !reset []
+    profiles: ["debug"]
+
+volumes:
+  caddy_data: {}
+  caddy_config: {}
