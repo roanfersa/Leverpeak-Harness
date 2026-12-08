@@ -1,130 +1,134 @@
 # Leverpeak
 
-Mesa de campanha para um time de aquisição. O brief, a voz, as peças, o custo do ciclo e a confirmação antes de publicar ficam na mesma superfície. Por baixo, um harness de agentes com execução durável, teto de tokens e sandbox.
+Você escreve em poucas linhas o que vende. Uma mesa de agentes Claude planeja o trabalho, pesquisa o público e a concorrência, escolhe a One Belief (mostrando as que perderam) e entrega um pacote de campanha: 3 roteiros de reels e 2 anúncios de imagem, editados e na ordem de ir ao ar. Depois você ajusta conversando.
 
-## Mesa
+![A mesa rodando a campanha gravada: plano, pesquisa em paralelo, estratégia, criativos e edição](docs/media/mesa.gif)
 
-A interface fica em `desktop/`. A home é `/mesa`.
+## A campanha gravada
 
-| Ação | Playbook | Papel no harness |
-|------|----------|------------------|
-| Pesquisa | `pesquisa-campanha` | `research` |
-| Copy | `copy-campanha` | `writer` |
-| Crítica | `critica-campanha` | `critic` |
-| Publicar | `publicar-campanha` | `writer`, com confirmação na mesa antes do envio |
+O site mostra uma execução real, sem cortes nos números:
 
-O brief e a voz ficam no navegador (Dexie), ligados à sessão. O pedido segue para `POST /api/v1/tasks` com o playbook no campo `skill`. O gateway aplica o prompt, o papel e o teto de tokens. O canal de execução continua em `/run-detail`.
+| | |
+|---|---|
+| Pedido | Curso online de bolo de pote, R$ 197, para mulheres que querem renda extra, anúncios no Instagram |
+| Agentes | 13, até 5 ao mesmo tempo |
+| Tempo | 7 min 17 s, do pedido ao pacote |
+| Custo | US$ 2,35, com 9 buscas na web |
+| Entrega | 5 criativos: 3 reels (dor, desejo, história) e 2 imagens (mecanismo, objeção) |
+| Ajuste | "Deixa o reels 1 com 30 segundos e o gancho em pergunta": US$ 0,135 |
 
-Publicar não dispara sozinho. A mesa pede confirmação e só então envia a tarefa. O modelo recebe a instrução de entregar a peça final e parar.
+## Como a mesa trabalha
 
-## Subir a mesa
+| Etapa | Agentes | Modelo |
+|---|---|---|
+| Plano | Um planejador lê o pedido, preenche o que faltou e decide quais pesquisas rodar e quantos criativos escrever | Sonnet 5.5 |
+| Pesquisa | Concorrência, público e voz do cliente, em paralelo, com a busca na web do Claude | Sonnet 5.5 |
+| Estratégia | Mecanismo único, One Belief e plano de ataque | Opus 5.5 na One Belief, Sonnet 5.5 no resto |
+| Criativos | Roteiros de reels e anúncios de imagem, todos em paralelo. Um que falha não derruba o pacote | Opus 5.5 nos reels, Sonnet 5.5 nas imagens |
+| Edição | O editor dá nota a cada peça, reescreve o que ficou fraco e marca o que precisa de confirmação | Opus 5.5 |
+| Ajuste | Você pede a mudança em português. A mesa reescreve só os criativos afetados | Opus 5.5 |
 
-O desktop fala com o gateway em `http://localhost:8080`. Suba o harness antes.
+O fluxo não é fixo. O planejador escolhe entre nós declarados num template (`lp_campanha`), o orquestrador pula os opcionais que ele dispensou e clona os que se repetem.
 
-```bash
-cd desktop
-npm install
-npm run dev
+![O pacote entregue e o ajuste por conversa](docs/media/pacote.gif)
+
+## O custo fecha
+
+Cada chamada ao Claude grava entrada, saída, cache e buscas no livro-razão `token_usage`. A página de custo refaz a conta de qualquer agente com a tabela de preços e confere com o valor gravado.
+
+![Conferência de custo, agente por agente](docs/media/custo.gif)
+
+## O site
+
+| Rota | O que mostra |
+|---|---|
+| `/` | O que a mesa faz, as seis etapas e a campanha gravada |
+| `/campanha/` | A mesa. Sem chave, reproduz a campanha gravada; com a chave do dono, roda ao vivo e aceita ajustes |
+| `/custo/` | A fórmula e a conferência por agente |
+| `/sistema/` | A arquitetura e o que o backend garante |
+
+![Página inicial](docs/media/home.gif)
+
+O código do site está em `desktop/` ([README](desktop/README.md)).
+
+## O backend
+
+```
+Navegador ──► Gateway (Go) ──► Orquestrador (Go, Temporal) ──► Agent core (Rust, WASI) ──► LLM service (Python) ──► Claude
 ```
 
-Abra `http://localhost:3000`. A raiz redireciona para `/mesa`.
+- **Durável.** Cada campanha é um workflow Temporal. Se um processo cai, a execução retoma do último passo concluído sem repetir chamadas já pagas. Toda mudança de caminho entra atrás de `workflow.GetVersion`.
+- **Só Claude.** O gateway recusa qualquer modelo que não seja Claude.
+- **Teto de gasto.** Antes de aceitar uma tarefa, o gateway soma o gasto do dia e da sessão e conta as execuções em andamento. Passou do teto, responde 429. Sem acesso ao banco, recusa com 503.
+- **Só os templates da mesa.** Em produção, o gateway aceita apenas `lp_campanha` e `lp_ajuste`, com dois campos de entrada, e recusa troca de modelo, modo, skill ou orçamento.
+- **Eventos com replay.** O andamento passa por Redis Streams. Quem perde a conexão reconecta e recebe o que perdeu, na ordem.
+- **Cache de prompt.** O contexto repetido entre chamadas vai para o cache do Claude.
 
-App nativo, quando quiser o binário:
+### Prompts privados
 
-```bash
-cd desktop
-npm install
-npm run tauri:build
-```
+Prompts, conhecimento e fluxos da mesa ficam em `private/`, fora do git, montados só no servidor. A API não os devolve, os eventos não os carregam e o site não os tem. Duas checagens garantem isso:
 
-## Subir o harness
+- o export de campanhas gravadas recusa qualquer arquivo com marcador de prompt ou linha copiada de `private/`;
+- o build do site faz a mesma checagem em todos os arquivos publicados.
 
-Pré-requisitos: Docker, Docker Compose e uma chave de pelo menos um provedor de modelo.
+Detalhes em [docs/leverpeak-private-pack.md](docs/leverpeak-private-pack.md).
 
-```bash
-git clone https://github.com/roanfersa/Leverpeak-Harness.git
-cd Leverpeak-Harness
-make setup
-```
+## Rodar localmente
 
-Edite `.env` com a chave (`OPENAI_API_KEY` ou `ANTHROPIC_API_KEY`). Busca e leitura de página são opcionais (`SERPAPI_API_KEY`, `FIRECRAWL_API_KEY`).
+Pré-requisitos: Docker com Compose 2.24+, Node 20+, uma chave da Anthropic e o pacote `private/`.
 
 ```bash
-./scripts/setup_python_wasi.sh
-make dev
-make smoke
-```
-
-`make dev` sobe a stack sem o perfil de browser. Playwright entra com:
-
-```bash
-docker compose -f deploy/compose/docker-compose.yml --profile browser up -d
-```
-
-Imagens já construídas, quando existirem no registry:
-
-```bash
-cp .env.example .env
-docker compose -f deploy/compose/docker-compose.release.yml up -d
-```
-
-### Portas locais
-
-| Serviço | Porta | Função |
-|---------|-------|--------|
-| Gateway | 8080 | HTTP, auth, API da mesa |
-| Orchestrator | 50052 (gRPC), 8081 (health) | Workflows Temporal, budget, roteamento |
-| Agent Core | 50051 | Enforcement e sandbox WASI |
-| LLM Service | 8000 | Provedores, tools, loop do agente |
-| Temporal | 7233 (gRPC), 8088 (UI) | Execução durável |
-| PostgreSQL | 5432 | Estado |
-| Redis | 6379 | Sessão e cache |
-
-Saúde:
-
-```bash
+make setup                 # cria .env e gera o protobuf
+# em .env: ANTHROPIC_API_KEY=...
+make dev                   # sobe gateway, orquestrador, agent core, LLM service, Postgres, Redis, Temporal
 curl http://localhost:8080/health
-curl http://localhost:8081/health
 ```
 
-Primeira tarefa, direto na API:
+O site:
 
 ```bash
-curl -X POST http://localhost:8080/api/v1/tasks \
-  -H "Content-Type: application/json" \
-  -d '{"query": "Qual é a capital da França?", "session_id": "demo"}'
+cd desktop
+npm install
+npm run dev -- --port 3100
 ```
 
-## O que o harness faz
+Abra `http://localhost:3100`. Em desenvolvimento, a autenticação fica desligada e a mesa roda ao vivo direto em `localhost:8080`.
 
-```
-Cliente --> Gateway (Go) --> Orchestrator (Go) --> Agent Core (Rust) --> LLM Service (Python)
-```
+## Publicar
 
-O orchestrator usa Temporal. Tarefa simples vai para um agente. Tarefa com vários passos vai para um DAG. Swarm, pesquisa e browser existem como estratégias. O Supervisor está no código e não recebe tráfego: o roteador manda o fluxo múltiplo para o DAG.
-
-O cliente Python do harness continua no pacote `revo-sdk` em `clients/python`. Os nomes internos de módulo (`lib/revo`, imagens, task queue) permanecem. O que a pessoa vê na mesa é Leverpeak.
-
-### Comandos
+O site vai para o Cloudflare Pages e fica sempre no ar com a campanha gravada. O modo ao vivo roda no seu Mac, publicado por um Cloudflare Tunnel: nada escuta na rede do Mac, e só quatro rotas chegam ao gateway, todas com chave.
 
 ```bash
-make dev      # sobe os serviços
-make down     # para e remove volumes
-make logs     # logs
-make proto    # regenera protobuf
-make ci       # build de Go, Rust e lint de Python
-make smoke    # smoke test
+scripts/leverpeak/live.sh setup api.<seu-domínio> https://<projeto>.pages.dev
+scripts/leverpeak/live.sh up
+scripts/leverpeak/live.sh key
+scripts/leverpeak/build_site.sh https://api.<seu-domínio> https://<projeto>.pages.dev
+npx wrangler pages deploy desktop/out --project-name <projeto>
 ```
 
-Testes por linguagem:
+O passo a passo está em [docs/leverpeak-deploy.md](docs/leverpeak-deploy.md).
+
+## Testes
 
 ```bash
 cd go/orchestrator && go test ./...
 cargo test --manifest-path rust/agent-core/Cargo.toml
 cd python/llm-service && python3 -m pytest -q
+cd desktop && npx eslint app components lib
 ```
 
-Playbooks novos ficam em `config/skills/core/` com categoria `campanha`. Os playbooks de engenharia (`code-review`, `debugging`, `test-driven-dev`) continuam no disco e ficam fora do destaque da mesa.
+## Estrutura
+
+| Pasta | O que tem |
+|---|---|
+| `desktop/` | O site (Next.js, export estático) |
+| `go/orchestrator/` | Gateway HTTP e orquestrador Temporal |
+| `rust/agent-core/` | Execução de ferramentas e sandbox WASI |
+| `python/llm-service/` | Provedor Claude, ferramentas e loop do agente |
+| `config/` | Modelos, preços e configuração |
+| `deploy/compose/` | Docker Compose do desenvolvimento e do modo ao vivo |
+| `scripts/leverpeak/` | Modo ao vivo, build do site, export de campanhas, chave do dono |
+| `private/` | Prompts, conhecimento e fluxos (fora do git) |
 
 ## Licença
 
