@@ -3,6 +3,7 @@ Anthropic Claude Provider Implementation
 """
 
 import hashlib
+import re
 import json
 import os
 import logging
@@ -120,6 +121,71 @@ try:
     )
 except Exception:
     _CACHE_METRICS_ENABLED = False
+
+
+# Anthropic's server-side web tools. With ANTHROPIC_SERVER_WEB_TOOLS=1 the
+# client tools named web_search / web_fetch are sent as these instead: Claude
+# runs the search and the fetch on Anthropic's side, with the same API key and
+# no third-party search provider. Search is billed per request on top of the
+# tokens (WEB_SEARCH_FEE_USD each); fetch costs only the tokens it reads.
+WEB_SEARCH_FEE_USD = 0.01
+
+# The SDK refuses a non-streaming call whose max_tokens implies more than ten
+# minutes unless the request carries its own timeout.
+_SDK_UNTIMED_MAX_TOKENS = 16384
+_LONG_CALL_TIMEOUT_S = 900.0
+_SERVER_RESULT_TYPES = ("web_search_tool_result", "web_fetch_tool_result")
+_SERVER_TOOL_RECORD = {"web_search": "claude_web_search", "web_fetch": "claude_web_fetch"}
+_MAX_PAUSE_RESUMES = 4
+
+
+def server_web_tools_enabled() -> bool:
+    return os.getenv("ANTHROPIC_SERVER_WEB_TOOLS", "0").strip().lower() in ("1", "true", "yes")
+
+
+def _server_web_tool(name: str, model: str) -> Optional[Dict[str, Any]]:
+    """The server tool definition that replaces a client tool, or None."""
+    if name not in _SERVER_TOOL_RECORD or not server_web_tools_enabled():
+        return None
+    # Dynamic-filtering variants need Sonnet/Opus 4.6+; Haiku keeps the basic ones.
+    basic = "haiku" in (model or "").lower()
+    if name == "web_search":
+        return {
+            "type": "web_search_20250305" if basic else "web_search_20260209",
+            "name": "web_search",
+            "max_uses": int(os.getenv("ANTHROPIC_WEB_SEARCH_MAX_USES", "5")),
+        }
+    return {
+        "type": "web_fetch_20250910" if basic else "web_fetch_20260209",
+        "name": "web_fetch",
+        "max_uses": int(os.getenv("ANTHROPIC_WEB_FETCH_MAX_USES", "3")),
+    }
+
+
+def _final_text(blocks: List[Dict[str, Any]]) -> str:
+    """The answer text of an assistant turn.
+
+    Without server tools the answer is the last text block (legacy). With
+    them, citations split the answer into many text blocks after the last
+    search or fetch result; those are joined, and narration before the
+    searches is left out.
+    """
+    last_result = -1
+    for i, b in enumerate(blocks):
+        if b.get("type") in _SERVER_RESULT_TYPES:
+            last_result = i
+    if last_result < 0:
+        texts = [b.get("text", "") for b in blocks if b.get("type") == "text"]
+        return texts[-1] if texts else ""
+    return "".join(b.get("text", "") for b in blocks[last_result + 1:] if b.get("type") == "text").strip()
+
+
+def _server_tool_uses(blocks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    out = []
+    for b in blocks:
+        if b.get("type") == "server_tool_use" and b.get("name") in _SERVER_TOOL_RECORD:
+            out.append({"tool": _SERVER_TOOL_RECORD[b["name"]], "input": b.get("input") or {}})
+    return out
 
 
 def _record_cache_metrics(
@@ -304,6 +370,15 @@ def _recall_marker(session_id: str) -> Optional[str]:
     if not session_id:
         return None
     return _prev_rolling.get(session_id)
+
+
+def _is_claude_5_family(model: str) -> bool:
+    """Claude 5.x models (Opus/Sonnet/Haiku 5+, Fable, Mythos) reject sampling
+    params, fixed thinking budgets, disabled thinking and forced tool_choice."""
+    m = (model or "").lower()
+    if m.startswith(("claude-fable", "claude-mythos")):
+        return True
+    return bool(re.match(r"^claude-(opus|sonnet|haiku)-5(-|$)", m))
 
 
 def _build_beta_header(
@@ -854,8 +929,9 @@ class AnthropicProvider(LLMProvider):
 
         # SDK 0.64.0+ rejects non-streaming requests that may take >10 minutes.
         # Cap max_tokens to avoid this for non-streaming complete() calls.
-        # Haiku ~800 tok/s → 8192 tokens ≈ 10s. 16384 is safe for all models.
-        MAX_NON_STREAMING = 16384
+        # Up to 32000 is allowed: complete() then passes an explicit timeout,
+        # which the SDK requires for long non-streaming calls.
+        MAX_NON_STREAMING = 32000
         if adjusted_max > MAX_NON_STREAMING and not request.stream:
             logger.info(f"Capping max_tokens {adjusted_max} → {MAX_NON_STREAMING} for non-streaming Anthropic call")
             adjusted_max = MAX_NON_STREAMING
@@ -866,9 +942,14 @@ class AnthropicProvider(LLMProvider):
             "max_tokens": adjusted_max,
         }
 
+        claude5 = _is_claude_5_family(model)
+
         # Anthropic API requires temperature and top_p to be mutually exclusive.
         # Note: `0.0` is a valid temperature; do not use truthiness checks here.
-        if request.temperature is not None and request.top_p is not None:
+        # Claude 5.x rejects sampling params entirely, so they are omitted there.
+        if claude5:
+            pass
+        elif request.temperature is not None and request.top_p is not None:
             # Prefer temperature when both are present.
             api_request["temperature"] = request.temperature
             logger.warning(
@@ -890,6 +971,7 @@ class AnthropicProvider(LLMProvider):
         # Handle functions/tools
         if request.functions and model_config.supports_functions:
             tools = self._convert_functions_to_tools(request.functions)
+            tools = [_server_web_tool(t.get("name", ""), model_config.model_id) or t for t in tools]
             if tools and ttl_block is not None:
                 tools[-1]["cache_control"] = ttl_block
             api_request["tools"] = tools
@@ -900,15 +982,20 @@ class AnthropicProvider(LLMProvider):
                     if request.function_call == "auto":
                         api_request["tool_choice"] = {"type": "auto"}
                     elif request.function_call == "any":
-                        # Force model to use at least one tool
-                        api_request["tool_choice"] = {"type": "any"}
+                        # Force model to use at least one tool (Claude 5.x only accepts auto/none)
+                        api_request["tool_choice"] = {"type": "auto" if claude5 else "any"}
                     elif request.function_call == "none":
                         api_request["tool_choice"] = {"type": "none"}
                 elif isinstance(request.function_call, dict):
-                    api_request["tool_choice"] = {
-                        "type": "tool",
-                        "name": request.function_call.get("name"),
-                    }
+                    if claude5:
+                        # Forced single-tool choice returns 400 on Claude 5.x; the
+                        # caller's prompt must name the tool instead.
+                        api_request["tool_choice"] = {"type": "auto"}
+                    else:
+                        api_request["tool_choice"] = {
+                            "type": "tool",
+                            "name": request.function_call.get("name"),
+                        }
 
         # NOTE: Automatic caching (top-level cache_control) tested extensively but
         # NET NEGATIVE for swarm: 25% write premium on every call, but parallel agents
@@ -920,14 +1007,27 @@ class AnthropicProvider(LLMProvider):
 
         # Structured outputs: inject output_config for constrained JSON decoding.
         # SDK <0.42 doesn't have native output_config param; pass via extra_body.
-        if request.output_config:
-            api_request["extra_body"] = {"output_config": request.output_config}
+        output_config = dict(request.output_config or {})
+        if "effort" in output_config and not claude5:
+            # effort is a Claude 5.x control; older models reject it
+            output_config.pop("effort")
+        if output_config:
+            api_request["extra_body"] = {"output_config": output_config}
             schema_keys = list(request.output_config.get("format", {}).get("schema", {}).get("properties", {}).keys())
             logger.info(f"Anthropic structured output enabled: schema keys={schema_keys}")
 
         # Extended thinking: force temperature=1 and pass config via extra_body
         # (SDK 0.40.0 doesn't accept 'thinking' as a named kwarg in stream())
-        if request.thinking:
+        if request.thinking and claude5:
+            # Claude 5.x: thinking is adaptive (budgets and "disabled" return 400)
+            # and sampling params stay omitted. Depth is set with output_config.effort.
+            thinking_config = {"type": "adaptive"}
+            if isinstance(request.thinking, dict) and request.thinking.get("display"):
+                thinking_config["display"] = request.thinking["display"]
+            extra = api_request.get("extra_body", {})
+            extra["thinking"] = thinking_config
+            api_request["extra_body"] = extra
+        elif request.thinking:
             thinking_config = dict(request.thinking)
             # Adaptive thinking only supported on Opus models.
             # For other models, convert adaptive → enabled with a budget.
@@ -1035,13 +1135,29 @@ class AnthropicProvider(LLMProvider):
 
         try:
             create_kwargs = dict(api_request)
+            if int(create_kwargs.get("max_tokens") or 0) > _SDK_UNTIMED_MAX_TOKENS:
+                create_kwargs["timeout"] = _LONG_CALL_TIMEOUT_S
             beta = _build_beta_header(
-                thinking=bool(request.thinking),
+                thinking=bool(request.thinking) and not _is_claude_5_family(api_request["model"]),
                 any_deferred=any(t.get("defer_loading") for t in api_request.get("tools", [])),
             )
             if beta:
                 create_kwargs["extra_headers"] = {"anthropic-beta": beta}
             response = await self.client.messages.create(**create_kwargs)
+            responses = [response]
+            # A long server-tool turn (web search) can pause; send the turn
+            # back as it stands and the server continues it.
+            paused_blocks: List[Dict[str, Any]] = []
+            while response.stop_reason == "pause_turn" and len(responses) <= _MAX_PAUSE_RESUMES:
+                for b in response.content:
+                    d = _block_to_dict(b, getattr(b, "type", None))
+                    if d is not None:
+                        paused_blocks.append(d)
+                create_kwargs["messages"] = list(api_request["messages"]) + [
+                    {"role": "assistant", "content": list(paused_blocks)}
+                ]
+                response = await self.client.messages.create(**create_kwargs)
+                responses.append(response)
         except anthropic.APIError as e:
             raise Exception(f"Anthropic API error: {e}")
 
@@ -1057,7 +1173,8 @@ class AnthropicProvider(LLMProvider):
         # consecutive tool_use blocks.
         content_blocks_out: List[Dict[str, Any]] = []
 
-        for content_block in response.content:
+        all_content = [b for r in responses for b in r.content]
+        for content_block in all_content:
             # Handle both Anthropic SDK objects (.type attr) and plain dicts (MiniMax compat)
             block_type = getattr(content_block, "type", None) or (content_block.get("type") if isinstance(content_block, dict) else None)
 
@@ -1084,31 +1201,38 @@ class AnthropicProvider(LLMProvider):
 
         function_call = function_calls[0] if function_calls else None
 
-        # Get token usage — handle both SDK objects and dicts (MiniMax compat)
-        usage = response.usage
-        if isinstance(usage, dict):
-            output_tokens = usage.get("output_tokens", 0)
-            input_tokens = usage.get("input_tokens", 0)
-            cache_read = usage.get("cache_read_input_tokens", 0) or 0
-            cache_creation = usage.get("cache_creation_input_tokens", 0) or 0
-        else:
-            output_tokens = usage.output_tokens
-            input_tokens = usage.input_tokens
-            cache_read = getattr(usage, "cache_read_input_tokens", 0) or 0
-            cache_creation = getattr(usage, "cache_creation_input_tokens", 0) or 0
-        # Extract per-TTL cache creation breakdown (1h vs 5min)
-        cache_creation_1h = 0
-        cache_creation_5m = 0
-        if isinstance(usage, dict):
-            cc = usage.get("cache_creation")
-            if isinstance(cc, dict):
-                cache_creation_1h = cc.get("ephemeral_1h_input_tokens", 0) or 0
-                cache_creation_5m = cc.get("ephemeral_5m_input_tokens", 0) or 0
-        else:
-            cc = getattr(usage, "cache_creation", None)
-            if cc is not None:
-                cache_creation_1h = getattr(cc, "ephemeral_1h_input_tokens", 0) or 0
-                cache_creation_5m = getattr(cc, "ephemeral_5m_input_tokens", 0) or 0
+        server_uses = _server_tool_uses(content_blocks_out)
+        if server_uses:
+            content = _final_text(content_blocks_out)
+
+        # Get token usage — handle both SDK objects and dicts (MiniMax compat).
+        # A resumed pause_turn is billed per request, so sum every response.
+        output_tokens = input_tokens = cache_read = cache_creation = 0
+        cache_creation_1h = cache_creation_5m = 0
+        search_requests = 0
+        for r in responses:
+            usage = r.usage
+            if isinstance(usage, dict):
+                output_tokens += usage.get("output_tokens", 0) or 0
+                input_tokens += usage.get("input_tokens", 0) or 0
+                cache_read += usage.get("cache_read_input_tokens", 0) or 0
+                cache_creation += usage.get("cache_creation_input_tokens", 0) or 0
+                cc = usage.get("cache_creation")
+                if isinstance(cc, dict):
+                    cache_creation_1h += cc.get("ephemeral_1h_input_tokens", 0) or 0
+                    cache_creation_5m += cc.get("ephemeral_5m_input_tokens", 0) or 0
+            else:
+                output_tokens += usage.output_tokens or 0
+                input_tokens += usage.input_tokens or 0
+                cache_read += getattr(usage, "cache_read_input_tokens", 0) or 0
+                cache_creation += getattr(usage, "cache_creation_input_tokens", 0) or 0
+                cc = getattr(usage, "cache_creation", None)
+                if cc is not None:
+                    cache_creation_1h += getattr(cc, "ephemeral_1h_input_tokens", 0) or 0
+                    cache_creation_5m += getattr(cc, "ephemeral_5m_input_tokens", 0) or 0
+                stu = getattr(usage, "server_tool_use", None)
+                if stu is not None:
+                    search_requests += getattr(stu, "web_search_requests", 0) or 0
 
         total_tokens = input_tokens + output_tokens
         if cache_read > 0 or cache_creation > 0:
@@ -1121,6 +1245,9 @@ class AnthropicProvider(LLMProvider):
             cache_read_tokens=cache_read, cache_creation_tokens=cache_creation,
             cache_creation_1h_tokens=cache_creation_1h,
         )
+        cost += search_requests * WEB_SEARCH_FEE_USD
+        if server_uses:
+            logger.info(f"Anthropic server tools: {len(server_uses)} calls, {search_requests} searches billed, {len(responses) - 1} resumes")
 
         _record_cache_metrics(
             self.config.get("name", "anthropic"),
@@ -1151,6 +1278,7 @@ class AnthropicProvider(LLMProvider):
             function_call=function_call,
             tool_calls=function_calls if function_calls else None,
             content_blocks=content_blocks_out or None,
+            server_tool_uses=server_uses or None,
             request_id=response.id,
             latency_ms=latency_ms,
         )
@@ -1168,7 +1296,7 @@ class AnthropicProvider(LLMProvider):
         try:
             stream_kwargs = dict(api_request)
             beta = _build_beta_header(
-                thinking=bool(request.thinking),
+                thinking=bool(request.thinking) and not _is_claude_5_family(api_request["model"]),
                 any_deferred=any(t.get("defer_loading") for t in api_request.get("tools", [])),
             )
             if beta:

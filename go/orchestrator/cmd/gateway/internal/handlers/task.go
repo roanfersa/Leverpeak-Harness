@@ -182,6 +182,13 @@ func applyStrategyPreset(ctxMap map[string]interface{}, strategy string) {
 // applies them to the gRPC request. Returns false if a validation error response
 // has already been sent to the client.
 func (h *TaskHandler) applyTaskContextAndLabels(req *TaskRequest, grpcReq *orchpb.SubmitTaskRequest, w http.ResponseWriter, r *http.Request) bool {
+	// Public deploy: only allowlisted templates with their own inputs (no-op unless LEVERPEAK_ALLOWED_TEMPLATES is set).
+	if g, on := loadTemplateGuard(); on {
+		if reason := g.check(req); reason != "" {
+			h.sendError(w, reason, http.StatusBadRequest)
+			return false
+		}
+	}
 	// Ensure context map exists so we can inject optional fields safely
 	ctxMap := map[string]interface{}{}
 	if len(req.Context) > 0 {
@@ -307,6 +314,18 @@ func (h *TaskHandler) applyTaskContextAndLabels(req *TaskRequest, grpcReq *orchp
 		}
 		ctxMap["provider_override"] = po
 		h.logger.Debug("Applied top-level provider_override", zap.String("provider_override", po))
+	}
+
+	// Demo spend caps and Claude-only enforcement (no-op unless LEVERPEAK_* env is set)
+	userID, sessionID := "", req.SessionID
+	if grpcReq.Metadata != nil {
+		userID = grpcReq.Metadata.UserId
+		if grpcReq.Metadata.SessionId != "" {
+			sessionID = grpcReq.Metadata.SessionId
+		}
+	}
+	if !h.enforceSpendGuard(w, r, ctxMap, userID, sessionID) {
+		return false
 	}
 
 	// Map research strategy controls into context

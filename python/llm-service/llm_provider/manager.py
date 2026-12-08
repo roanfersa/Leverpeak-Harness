@@ -570,6 +570,9 @@ class LLMManager:
                 model_cfg.input_price_per_1k = float(ip)
             if isinstance(op, (int, float)):
                 model_cfg.output_price_per_1k = float(op)
+            cr = override.get("cache_read_per_1k")
+            if isinstance(cr, (int, float)):
+                model_cfg.cache_read_price_per_1k = float(cr)
 
     async def complete(
         self,
@@ -623,7 +626,10 @@ class LLMManager:
                         )
                     else:
                         self.logger.info("Cache hit for request")
-                    return cached_response
+                    # Served from our own cache: Claude was not called, so nothing
+                    # was spent. Zero usage keeps the per-call ledger, the spend
+                    # guard and the per-agent cost true to the provider's bill.
+                    return replace(cached_response, usage=TokenUsage(0, 0, 0, 0.0))
 
         # Select provider based on request
         provider_name, provider = self._select_provider(request)

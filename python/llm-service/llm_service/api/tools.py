@@ -13,6 +13,7 @@ from ..tools import get_registry
 from ..tools.mcp import create_mcp_tool_class
 from ..tools.text_formatter import format_tool_text
 from ..tools.openapi_tool import load_openapi_tools_from_config
+from ..tools.builtin.leverpeak_knowledge import LEVERPEAK_TOOLS
 from ..tools.builtin import (
     WebSearchTool,
     WebFetchTool,
@@ -342,6 +343,7 @@ async def startup_event():
         DiffFilesTool,
         JsonQueryTool,
         XSearchTool,
+        *LEVERPEAK_TOOLS,
     ]
 
     for tool_class in tools_to_register:

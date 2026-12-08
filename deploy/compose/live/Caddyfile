@@ -1,0 +1,76 @@
+# Leverpeak public API, behind a Cloudflare Tunnel. Only what the site calls goes through; everything
+# else on the gateway (auth, sessions, skills, tools, OpenAI routes, admin)
+# answers 404 from here.
+#
+#   POST /api/v1/tasks              start a campaign or an adjustment
+#   GET  /api/v1/tasks/{id}         read a task (status, result, cost)
+#   GET  /api/v1/stream/sse         live events for one workflow
+#   OPTIONS on those                CORS preflight (answered by the gateway)
+#   GET  /health                    uptime checks
+#
+# The gateway still asks for the owner API key on every call, and its own
+# guards (templates, spend caps, Claude only) still apply.
+
+{
+	admin off
+}
+
+# Cloudflare terminates HTTPS at its edge; cloudflared reaches Caddy on plain
+# HTTP inside the Docker network. No port is published on the Mac.
+:80 {
+	encode gzip
+
+	@submit {
+		method POST OPTIONS
+		path /api/v1/tasks
+	}
+	@task {
+		method GET OPTIONS
+		path_regexp ^/api/v1/tasks/[A-Za-z0-9._:-]{1,200}$
+	}
+	@stream {
+		method GET OPTIONS
+		path /api/v1/stream/sse
+	}
+	@health {
+		method GET HEAD
+		path /health
+	}
+
+	request_body {
+		max_size 256KB
+	}
+
+	header {
+		-Server
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+	}
+
+	handle @submit {
+		reverse_proxy gateway:8080
+	}
+	handle @task {
+		reverse_proxy gateway:8080
+	}
+	handle @stream {
+		reverse_proxy gateway:8080 {
+			flush_interval -1
+			transport http {
+				read_timeout 0
+			}
+		}
+	}
+	handle @health {
+		reverse_proxy gateway:8080
+	}
+	handle {
+		respond 404
+	}
+
+	log {
+		output stdout
+		format console
+	}
+}

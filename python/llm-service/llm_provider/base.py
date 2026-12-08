@@ -53,6 +53,7 @@ class ModelConfig:
     supports_vision: bool = False
     timeout: int = 60
     capabilities: ModelCapabilities = None
+    cache_read_price_per_1k: Optional[float] = None
 
     @property
     def full_name(self) -> str:
@@ -68,6 +69,7 @@ def compute_token_cost(
     cache_creation_tokens: int = 0,
     cache_creation_1h_tokens: int = 0,
     provider: str = "openai",
+    cache_read_per_1k: Optional[float] = None,
 ) -> float:
     """Pure cache-aware token cost (USD).
 
@@ -79,7 +81,9 @@ def compute_token_cost(
     output_cost = (output_tokens / 1000) * output_per_1k
     if provider in ("anthropic", "minimax"):
         # Cache tokens are separate from input_tokens.
-        input_cost += (cache_read_tokens / 1000) * input_per_1k * 0.1
+        # Some models publish their own cache-read rate (Claude Opus/Sonnet 5.5: 0.05x).
+        read_per_1k = cache_read_per_1k if cache_read_per_1k else input_per_1k * 0.1
+        input_cost += (cache_read_tokens / 1000) * read_per_1k
         cache_5m = max(0, cache_creation_tokens - cache_creation_1h_tokens)
         input_cost += (cache_5m / 1000) * input_per_1k * 1.25
         input_cost += (cache_creation_1h_tokens / 1000) * input_per_1k * 2.0
@@ -216,6 +220,11 @@ class CompletionResponse:
     # compatibility with clients that pre-date this wire field.
     content_blocks: Optional[List[Dict[str, Any]]] = None
 
+    # Server-side tool calls Anthropic ran inside this response (web search,
+    # web fetch): [{"tool": "claude_web_search", "input": {...}}, ...]. They
+    # never reach the client tool loop, so they are reported here instead.
+    server_tool_uses: Optional[List[Dict[str, Any]]] = None
+
     # Metadata
     request_id: Optional[str] = None  # Also used as response_id for OpenAI Responses API chaining
     created_at: datetime = None
@@ -303,6 +312,7 @@ class LLMProvider(ABC):
             cache_creation_tokens=cache_creation_tokens,
             cache_creation_1h_tokens=cache_creation_1h_tokens,
             provider=model_config.provider,
+            cache_read_per_1k=model_config.cache_read_price_per_1k,
         )
 
     def _load_models_from_config(self, allow_empty: bool = False) -> None:

@@ -76,7 +76,13 @@ func AggregateAgentMetadata(agentResults []activities.AgentExecutionResult, synt
                 agentUsage["output_tokens"] = result.OutputTokens
                 total := result.InputTokens + result.OutputTokens
                 agentUsage["total_tokens"] = total
-                cost = pricing.CostForSplit(result.ModelUsed, result.InputTokens, result.OutputTokens)
+                if result.CacheReadTokens > 0 || result.CacheCreationTokens > 0 {
+                    // Same cache-aware rates the task total and token_usage use
+                    cost = pricing.CostForSplitWithCache(result.ModelUsed, result.InputTokens, result.OutputTokens,
+                        result.CacheReadTokens, result.CacheCreationTokens, result.CacheCreation1hTokens, providerOf(result.Provider, result.ModelUsed))
+                } else {
+                    cost = pricing.CostForSplit(result.ModelUsed, result.InputTokens, result.OutputTokens)
+                }
             } else if result.TokensUsed > 0 {
                 agentUsage["total_tokens"] = result.TokensUsed
                 cost = pricing.CostForTokens(result.ModelUsed, result.TokensUsed)
@@ -171,4 +177,12 @@ func AggregateAgentMetadata(agentResults []activities.AgentExecutionResult, synt
 	}
 
 	return meta
+}
+
+// providerOf returns the reported provider, or detects it from the model name.
+func providerOf(provider, model string) string {
+	if provider != "" {
+		return provider
+	}
+	return models.DetectProvider(model)
 }

@@ -1,3 +1,4 @@
+import os
 from typing import Dict, List, Optional, Any
 import logging
 from enum import Enum
@@ -408,6 +409,9 @@ class ProviderManager:
         if response.content_blocks:
             result["content_blocks"] = response.content_blocks
 
+        if getattr(response, "server_tool_uses", None):
+            result["server_tool_uses"] = response.server_tool_uses
+
         # Add effective_max_completion if available (for continuation trigger logic)
         if response.effective_max_completion is not None:
             result["effective_max_completion"] = response.effective_max_completion
@@ -485,8 +489,9 @@ class ProviderManager:
             # Extract user query only, omit tools (industry best practice)
             prompt_text = self._extract_user_query(last_user)
 
-            # Only emit LLM_PROMPT if we have valid query text
-            if prompt_text:
+            # Only emit LLM_PROMPT if we have valid query text. STREAM_LLM_PROMPTS=0
+            # keeps prompts off the live event stream (same switch as the orchestrator).
+            if prompt_text and os.getenv("STREAM_LLM_PROMPTS", "1") != "0":
                 payload = {
                     "provider": response.get("provider"),
                     "model": response.get("model"),

@@ -47,7 +47,7 @@ services:
       - postgres_data:/var/lib/postgresql/data
       - ../../migrations/postgres:/docker-entrypoint-initdb.d
     ports:
-      - "5432:5432"
+      - "${POSTGRES_HOST_PORT:-5432}:5432"  # set POSTGRES_HOST_PORT when a local Postgres holds 5432
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U revo"]
       interval: 10s
@@ -129,6 +129,8 @@ services:
       dockerfile: go/orchestrator/Dockerfile
     restart: unless-stopped
     environment:
+      - SKILLS_PATH=${SKILLS_PATH:-/app/config/skills/core:/app/private/skills}
+      - STREAM_LLM_PROMPTS=${STREAM_LLM_PROMPTS:-0}
       - TEMPORAL_HOST=temporal:7233
       - POSTGRES_HOST=postgres
       - POSTGRES_USER=revo
@@ -193,7 +195,7 @@ services:
       - EVENTS_INGEST_URL=${EVENTS_INGEST_URL:-http://orchestrator:8081/events}
       - EVENTS_AUTH_TOKEN=${EVENTS_AUTH_TOKEN:-}
       # Template configuration
-      - TEMPLATES_PATH=${TEMPLATES_PATH:-/app/config/workflows/examples:/app/config/workflows/user}
+      - TEMPLATES_PATH=${TEMPLATES_PATH:-/app/config/workflows/examples:/app/config/workflows/user:/app/private/workflows}
       - SYNTHESIS_TEMPLATES_DIR=${SYNTHESIS_TEMPLATES_DIR:-/app/config/templates/synthesis}
       # Session workspaces (swarm shared workspace)
       - REVO_SESSION_WORKSPACES_DIR=${REVO_SESSION_WORKSPACES_DIR:-/tmp/revo-sessions}
@@ -218,6 +220,7 @@ services:
       retries: 5
     volumes:
       - ../../config:/app/config:ro
+      - ../../private:/app/private:ro  # Leverpeak prompts + knowledge (gitignored, never public)
       - revo-sessions:/tmp/revo-sessions
       - revo-users:/tmp/revo-users
     networks: [revo-net]
@@ -230,6 +233,9 @@ services:
     env_file:
       - ../../.env
     environment:
+      - STREAM_LLM_PROMPTS=${STREAM_LLM_PROMPTS:-0}
+      # Claude runs web_search / web_fetch server-side (same API key, $10 per 1,000 searches)
+      - ANTHROPIC_SERVER_WEB_TOOLS=${ANTHROPIC_SERVER_WEB_TOOLS:-1}
       - REDIS_HOST=redis
       - REDIS_PORT=6379
       - REDIS_PASSWORD=${REDIS_PASSWORD:-}
@@ -339,6 +345,7 @@ services:
       retries: 5
     volumes:
       - ../../config:/app/config:ro
+      - ../../private:/app/private:ro  # Leverpeak prompts + knowledge (gitignored, never public)
       - ../../wasm-interpreters:/opt/wasm-interpreters:ro
       - revo-sessions:/tmp/revo-sessions
       - revo-users:/tmp/revo-users
@@ -374,6 +381,17 @@ services:
     env_file:
       - ../../.env
     environment:
+      - SKILLS_PATH=${SKILLS_PATH:-/app/config/skills/core:/app/private/skills}
+      # Leverpeak demo guard: empty = off. Set in .env for the public deploy.
+      - LEVERPEAK_SESSION_MAX_USD=${LEVERPEAK_SESSION_MAX_USD:-}
+      - LEVERPEAK_USER_DAILY_MAX_USD=${LEVERPEAK_USER_DAILY_MAX_USD:-}
+      - LEVERPEAK_DAILY_MAX_USD=${LEVERPEAK_DAILY_MAX_USD:-}
+      - LEVERPEAK_MAX_RUNNING=${LEVERPEAK_MAX_RUNNING:-}
+      - LEVERPEAK_CLAUDE_ONLY=${LEVERPEAK_CLAUDE_ONLY:-1}
+      - LEVERPEAK_ALLOWED_TEMPLATES=${LEVERPEAK_ALLOWED_TEMPLATES:-}
+      - LEVERPEAK_ALLOWED_CONTEXT_KEYS=${LEVERPEAK_ALLOWED_CONTEXT_KEYS:-}
+      - LEVERPEAK_MAX_INPUT_CHARS=${LEVERPEAK_MAX_INPUT_CHARS:-}
+      - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-*}
       - ENVIRONMENT=${ENVIRONMENT:-dev}
       - PORT=${GATEWAY_PORT:-8080}
       - ORCHESTRATOR_GRPC=${ORCHESTRATOR_GRPC:-orchestrator:50052}
@@ -406,6 +424,7 @@ services:
       retries: 5
     volumes:
       - ../../config:/app/config:ro
+      - ../../private:/app/private:ro  # Leverpeak prompts + knowledge (gitignored, never public)
       - revo-sessions:/tmp/revo-sessions:ro
       - revo-users:/tmp/revo-users:ro
     networks: [revo-net]
