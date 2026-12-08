@@ -44,9 +44,10 @@ type config struct {
 			CombinedPer1K float64 `yaml:"combined_per_1k"`
 		} `yaml:"defaults"`
 		Models map[string]map[string]struct {
-			InputPer1K    float64 `yaml:"input_per_1k"`
-			OutputPer1K   float64 `yaml:"output_per_1k"`
-			CombinedPer1K float64 `yaml:"combined_per_1k"`
+			InputPer1K     float64 `yaml:"input_per_1k"`
+			OutputPer1K    float64 `yaml:"output_per_1k"`
+			CombinedPer1K  float64 `yaml:"combined_per_1k"`
+			CacheReadPer1K float64 `yaml:"cache_read_per_1k"` // optional; overrides the provider's default cache-read discount
 		} `yaml:"models"`
 	} `yaml:"pricing"`
 	// ModelCatalog maps provider → model → metadata (used for zero-cost provider detection)
@@ -262,7 +263,8 @@ func CostForSplit(model string, inputTokens, outputTokens int) float64 {
 }
 
 // CostForSplitWithCache computes cost including prompt cache pricing adjustments.
-// For Anthropic/MiniMax: input_tokens excludes cache; cache_read at 10%,
+// For Anthropic/MiniMax: input_tokens excludes cache; cache_read at 10% unless the
+// model sets cache_read_per_1k,
 // 5m creation at 125%, 1h creation at 200% of input price.
 // cacheCreation1hTokens is the subset of cacheCreationTokens that used 1h TTL.
 // For Kimi/xAI: input_tokens includes cache; cache_read gets 75% discount (billed at 25%).
@@ -275,10 +277,11 @@ func CostForSplitWithCache(model string, inputTokens, outputTokens, cacheReadTok
 
 	// Find input price for this model
 	cfg := get()
-	var inputPer1K float64
+	var inputPer1K, cacheReadPer1K float64
 	for _, models := range cfg.Pricing.Models {
 		if m, ok := models[model]; ok {
 			inputPer1K = m.InputPer1K
+			cacheReadPer1K = m.CacheReadPer1K
 			break
 		}
 	}
@@ -291,7 +294,12 @@ func CostForSplitWithCache(model string, inputTokens, outputTokens, cacheReadTok
 		// Anthropic/MiniMax: cache tokens are separate from input_tokens,
 		// add them at discounted (read) / premium (creation) rates.
 		// 1h TTL creation is billed at 2.0x; 5m TTL creation at 1.25x.
-		base += (float64(cacheReadTokens) / 1000.0) * inputPer1K * 0.1
+		// Models may publish their own cache-read rate (e.g. Claude Opus/Sonnet 5.5 bill at 0.05x).
+		readPer1K := inputPer1K * 0.1
+		if cacheReadPer1K > 0 {
+			readPer1K = cacheReadPer1K
+		}
+		base += (float64(cacheReadTokens) / 1000.0) * readPer1K
 		cache5m := cacheCreationTokens - cacheCreation1hTokens
 		if cache5m < 0 {
 			cache5m = 0
@@ -513,3 +521,7 @@ func isZeroCostProvider(model string) bool {
 	}
 	return false
 }
+
+// WebSearchFeeUSD is Anthropic's price for one server-side web search
+// ($10 per 1,000), billed on top of the tokens the results add.
+const WebSearchFeeUSD = 0.01

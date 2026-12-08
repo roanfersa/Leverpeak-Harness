@@ -55,15 +55,47 @@ func (h *SkillHandler) GetSkill(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The skill body is the system prompt the agent runs with. It never leaves
+	// the server, and neither does the file path it was loaded from.
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{
-		"skill": entry.Skill,
+		"skill": publicSkill(entry.Skill),
 		"metadata": map[string]interface{}{
-			"source_path":  entry.SourcePath,
 			"content_hash": entry.ContentHash,
 			"loaded_at":    entry.LoadedAt,
 		},
 	})
+}
+
+// publicSkillView is what the API may show about a skill: what it is for and
+// what it needs, without its prompt.
+type publicSkillView struct {
+	Name          string   `json:"name"`
+	Version       string   `json:"version"`
+	Category      string   `json:"category"`
+	Description   string   `json:"description"`
+	RequiresTools []string `json:"requires_tools"`
+	RequiresRole  string   `json:"requires_role,omitempty"`
+	BudgetMax     int      `json:"budget_max,omitempty"`
+	Dangerous     bool     `json:"dangerous"`
+	Enabled       bool     `json:"enabled"`
+}
+
+func publicSkill(s *skills.Skill) publicSkillView {
+	if s == nil {
+		return publicSkillView{}
+	}
+	return publicSkillView{
+		Name:          s.Name,
+		Version:       s.Version,
+		Category:      s.Category,
+		Description:   s.Description,
+		RequiresTools: s.RequiresTools,
+		RequiresRole:  s.RequiresRole,
+		BudgetMax:     s.BudgetMax,
+		Dangerous:     s.Dangerous,
+		Enabled:       s.Enabled,
+	}
 }
 
 // GetSkillVersions handles GET /api/v1/skills/{name}/versions

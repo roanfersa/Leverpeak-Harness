@@ -18,6 +18,7 @@ import (
 	ometrics "github.com/roanfersa/Leverpeak-Harness/go/orchestrator/internal/metrics"
 	"github.com/roanfersa/Leverpeak-Harness/go/orchestrator/internal/pricing"
 	"github.com/roanfersa/Leverpeak-Harness/go/orchestrator/internal/templates"
+	"github.com/roanfersa/Leverpeak-Harness/go/orchestrator/internal/workflows/opts"
 	"github.com/roanfersa/Leverpeak-Harness/go/orchestrator/internal/workflows/patterns"
 	"github.com/roanfersa/Leverpeak-Harness/go/orchestrator/internal/workflows/patterns/execution"
 )
@@ -141,10 +142,44 @@ func TemplateWorkflow(ctx workflow.Context, input TemplateWorkflowInput) (TaskRe
 		return TaskResult{Success: false, ErrorMessage: err.Error()}, err
 	}
 
-	for _, nodeID := range plan.Order {
+	// v1: one AGENT_STARTED / AGENT_COMPLETED pair per node (role, model, tokens,
+	// cost) plus the node's output, so a UI can show each agent as it works.
+	nodeEvents := workflow.GetVersion(ctx, "template_node_events_v1", workflow.DefaultVersion, 1) >= 1
+	// The router starts templates as children without ParentWorkflowID; the
+	// client listens on the task's (parent's) stream, so send node events there.
+	eventsWorkflowID := workflowID
+	if input.Task.ParentWorkflowID == "" {
+		if parent := workflow.GetInfo(ctx).ParentWorkflowExecution; parent != nil && parent.ID != "" {
+			eventsWorkflowID = parent.ID
+		}
+	}
+
+	// v1: a template with a planner node runs as a plan (template_planned.go):
+	// optional nodes, repeated nodes and several nodes at once.
+	sequentialOrder := plan.Order
+	if plannerID := plannerNodeID(plan); plannerID != "" &&
+		workflow.GetVersion(ctx, "template_planned_v1", workflow.DefaultVersion, 1) >= 1 {
+		sequentialOrder = nil
+		if err := runPlannedTemplate(ctx, emitCtx, runtime, plannerID, eventsWorkflowID, nodeEvents); err != nil {
+			logger.Error("Planned template failed", "error", err)
+			// The nodes that finished were paid for: put them in the ledger so
+			// the spend caps see a failed run too.
+			failedMeta := runtime.summaryMetadata()
+			recordTemplateUsage(ctx, runtime, workflowID, failedMeta)
+			return TaskResult{Success: false, ErrorMessage: err.Error(), Metadata: failedMeta}, err
+		}
+	}
+
+	for position, nodeID := range sequentialOrder {
 		node, ok := plan.Nodes[nodeID]
 		if !ok {
 			return TaskResult{Success: false, ErrorMessage: fmt.Sprintf("node %s missing", nodeID)}, fmt.Errorf("node %s missing", nodeID)
+		}
+		agentsBefore := len(runtime.AgentResults)
+		startedAt := workflow.Now(ctx)
+		if nodeEvents {
+			emitTemplateNodeEvent(emitCtx, eventsWorkflowID, activities.StreamEventAgentStarted, node.ID,
+				templateNodeStartPayload(node, position, len(plan.Order)), startedAt)
 		}
 		result, err := executeTemplateNode(activityCtx, runtime, node)
 		if err != nil {
@@ -152,9 +187,36 @@ func TemplateWorkflow(ctx workflow.Context, input TemplateWorkflowInput) (TaskRe
 				"node", node.ID,
 				"error", err,
 			)
+			if nodeEvents {
+				emitTemplateNodeEvent(emitCtx, eventsWorkflowID, activities.StreamEventErrorOccurred, node.ID,
+					map[string]interface{}{"node_id": node.ID}, workflow.Now(ctx))
+			}
 			return TaskResult{Success: false, ErrorMessage: err.Error(), Metadata: runtime.summaryMetadata()}, err
 		}
 		runtime.RecordNodeResult(node.ID, result)
+		if nodeEvents {
+			done := workflow.Now(ctx)
+			payload := templateNodeStartPayload(node, position, len(plan.Order))
+			payload["duration_ms"] = done.Sub(startedAt).Milliseconds()
+			payload["tokens"] = result.Tokens
+			if len(runtime.AgentResults) > agentsBefore {
+				ar := runtime.AgentResults[len(runtime.AgentResults)-1]
+				payload["model"] = ar.ModelUsed
+				payload["input_tokens"] = ar.InputTokens
+				payload["output_tokens"] = ar.OutputTokens
+				payload["cache_read_tokens"] = ar.CacheReadTokens
+				payload["cache_creation_tokens"] = ar.CacheCreationTokens
+				payload["cost_usd"] = templateAgentCost(ar)
+				tools := make([]string, 0, len(ar.ToolExecutions))
+				for _, te := range ar.ToolExecutions {
+					tools = append(tools, te.Tool)
+				}
+				payload["tools"] = tools
+			}
+			emitTemplateNodeEvent(emitCtx, eventsWorkflowID, activities.StreamEventLLMOutput, node.ID,
+				map[string]interface{}{"node_id": node.ID, "text": result.Result}, done)
+			emitTemplateNodeEvent(emitCtx, eventsWorkflowID, activities.StreamEventAgentCompleted, node.ID, payload, done)
+		}
 	}
 
 	finalResult := runtime.FinalResult()
@@ -175,6 +237,12 @@ func TemplateWorkflow(ctx workflow.Context, input TemplateWorkflowInput) (TaskRe
 			}
 			resultMetadata["cost_usd"] = pricing.CostForTokens(model, runtime.TotalTokens)
 		}
+	}
+
+	// v1: price each node with its own model and input/output/cache split, and
+	// persist per-node usage to token_usage (task totals and spend caps read it).
+	if workflow.GetVersion(ctx, "template_node_usage_v1", workflow.DefaultVersion, 1) >= 1 {
+		recordTemplateUsage(ctx, runtime, workflowID, resultMetadata)
 	}
 
 	if runtime.Task.SessionID != "" {
@@ -320,12 +388,18 @@ func executeSimpleTemplateNode(ctx workflow.Context, rt *templateRuntime, node t
 	}
 
 	agentResult := activities.AgentExecutionResult{
-		AgentID:        node.ID,
-		Response:       result.Response,
-		TokensUsed:     result.TokensUsed,
-		ModelUsed:      result.ModelUsed,
-		Success:        true,
-		ToolExecutions: result.ToolExecutions,
+		AgentID:               node.ID,
+		Response:              result.Response,
+		TokensUsed:            result.TokensUsed,
+		ModelUsed:             result.ModelUsed,
+		Provider:              result.Provider,
+		InputTokens:           result.InputTokens,
+		OutputTokens:          result.OutputTokens,
+		CacheReadTokens:       result.CacheReadTokens,
+		CacheCreationTokens:   result.CacheCreationTokens,
+		CacheCreation1hTokens: result.CacheCreation1hTokens,
+		Success:               true,
+		ToolExecutions:        result.ToolExecutions,
 	}
 	rt.AgentResults = append(rt.AgentResults, agentResult)
 
@@ -685,29 +759,36 @@ func determineNodeQuery(defaultQuery string, metadata map[string]interface{}, no
 		return defaultQuery
 	}
 
-	// Substitute {node_results} placeholders with actual outputs
-	// e.g., {fetch_news_results} -> output from fetch_news node
-	nodeIDs := make([]string, 0, len(nodeOutputs))
-	for nodeID := range nodeOutputs {
-		nodeIDs = append(nodeIDs, nodeID)
-	}
-	sort.Strings(nodeIDs)
-	for _, nodeID := range nodeIDs {
-		output := nodeOutputs[nodeID]
-		placeholder := fmt.Sprintf("{%s_results}", nodeID)
-		query = strings.ReplaceAll(query, placeholder, output)
-	}
-
-	// Substitute context field placeholders using sorted keys for determinism
-	keys := contextKeys(nodeContext)
-	for _, key := range keys {
-		placeholder := fmt.Sprintf("{%s}", key)
-		if strings.Contains(query, placeholder) {
-			query = strings.ReplaceAll(query, placeholder, fmt.Sprintf("%v", nodeContext[key]))
+	// One pass over the template: each {x_results} or {context_key} is
+	// replaced once, and the values put in are never scanned again. A user
+	// value that contains "{system_prompt}" therefore stays literal text
+	// instead of pulling the node's private prompt into the query.
+	return nodeQueryPlaceholder.ReplaceAllStringFunc(query, func(m string) string {
+		key := m[1 : len(m)-1]
+		if strings.HasSuffix(key, "_results") {
+			if out, ok := nodeOutputs[strings.TrimSuffix(key, "_results")]; ok {
+				return out
+			}
 		}
-	}
+		if nodeQueryHiddenKeys[key] {
+			return m
+		}
+		if v, ok := nodeContext[key]; ok {
+			return fmt.Sprintf("%v", v)
+		}
+		return m
+	})
+}
 
-	return query
+var nodeQueryPlaceholder = regexp.MustCompile(`\{([A-Za-z0-9_]+)\}`)
+
+// nodeQueryHiddenKeys are node context keys that never go into a query: the
+// node's own instructions and the raw map of every node's output.
+var nodeQueryHiddenKeys = map[string]bool{
+	"system_prompt":    true,
+	"prompt_template":  true,
+	"query":            true,
+	"template_results": true,
 }
 
 func mergeContext(base map[string]interface{}, overlay map[string]interface{}) map[string]interface{} {
@@ -1063,4 +1144,120 @@ func recordTemplateToVectorStore(ctx workflow.Context, task TaskInput, plan *tem
 			Metadata:  metadata,
 			RedactPII: true,
 		}).Get(ctx, nil)
+}
+
+// templateAgentCost prices one node result. With a token split it uses the
+// model's input, output and cache rates; otherwise it falls back to the
+// blended per-token estimate.
+func templateAgentCost(r activities.AgentExecutionResult) float64 {
+	if r.InputTokens > 0 || r.OutputTokens > 0 || r.CacheReadTokens > 0 || r.CacheCreationTokens > 0 {
+		provider := r.Provider
+		if provider == "" {
+			provider = detectProviderFromModel(r.ModelUsed)
+		}
+		return pricing.CostForSplitWithCache(r.ModelUsed, r.InputTokens, r.OutputTokens,
+			r.CacheReadTokens, r.CacheCreationTokens, r.CacheCreation1hTokens, provider) + serverSearchFee(r)
+	}
+	return pricing.CostForTokens(r.ModelUsed, r.TokensUsed) + serverSearchFee(r)
+}
+
+// serverSearchFee is what Anthropic bills per server-side web search on top
+// of the tokens ($10 per 1,000 searches). The llm-service reports each one
+// as a "claude_web_search" tool execution.
+func serverSearchFee(r activities.AgentExecutionResult) float64 {
+	n := 0
+	for _, te := range r.ToolExecutions {
+		if te.Tool == "claude_web_search" {
+			n++
+		}
+	}
+	return float64(n) * pricing.WebSearchFeeUSD
+}
+
+func recordTemplateUsage(ctx workflow.Context, rt *templateRuntime, workflowID string, resultMetadata map[string]interface{}) {
+	total := 0.0
+	for i, r := range rt.AgentResults {
+		total += templateAgentCost(r)
+		if rt.Task.UserID == "" || (r.TokensUsed == 0 && r.InputTokens == 0 && r.OutputTokens == 0) {
+			continue
+		}
+		in, out := r.InputTokens, r.OutputTokens
+		if in == 0 && out == 0 {
+			// No split reported: same 60/40 fallback as SimpleTaskWorkflow
+			in = r.TokensUsed * 6 / 10
+			out = r.TokensUsed - in
+		}
+		provider := r.Provider
+		if provider == "" {
+			provider = detectProviderFromModel(r.ModelUsed)
+		}
+		recCtx := opts.WithTokenRecordOptions(ctx)
+		_ = workflow.ExecuteActivity(recCtx, constants.RecordTokenUsageActivity, activities.TokenUsageInput{
+			UserID:                rt.Task.UserID,
+			SessionID:             rt.Task.SessionID,
+			TaskID:                workflowID,
+			AgentID:               r.AgentID,
+			Model:                 r.ModelUsed,
+			Provider:              provider,
+			InputTokens:           in,
+			OutputTokens:          out,
+			CacheReadTokens:       r.CacheReadTokens,
+			CacheCreationTokens:   r.CacheCreationTokens,
+			CacheCreation1hTokens: r.CacheCreation1hTokens,
+			CallSequence:          i + 1,
+			CostOverride:          costOverrideWithSearchFee(r),
+			Metadata:              map[string]interface{}{"workflow": "template", "template": rt.Plan.TemplateName},
+		}).Get(ctx, nil)
+	}
+	if total > 0 {
+		resultMetadata["cost_usd"] = total
+	}
+}
+
+// costOverrideWithSearchFee returns the node's full cost when it includes
+// search fees the token pricing cannot see, and 0 (price from tokens) otherwise.
+func costOverrideWithSearchFee(r activities.AgentExecutionResult) float64 {
+	if serverSearchFee(r) == 0 {
+		return 0
+	}
+	return templateAgentCost(r)
+}
+
+// templateNodeStartPayload describes a node without its prompt: only the id,
+// the public role preset, the tier and its place in the plan.
+func templateNodeStartPayload(node templates.ExecutableNode, position, total int) map[string]interface{} {
+	payload := map[string]interface{}{
+		"node_id":  node.ID,
+		"position": position + 1,
+		"total":    total,
+	}
+	if role, ok := node.Metadata["role"].(string); ok {
+		payload["role"] = role
+	}
+	if tier, ok := node.Metadata["model_tier"].(string); ok {
+		payload["model_tier"] = tier
+	}
+	if label, ok := node.Metadata["label"].(string); ok && label != "" {
+		payload["label"] = label
+	}
+	if base, ok := node.Metadata["instance_of"].(string); ok && base != "" {
+		payload["instance_of"] = base
+	}
+	return payload
+}
+
+func emitTemplateNodeEvent(emitCtx workflow.Context, workflowID string, eventType activities.StreamEventType, agentID string, payload map[string]interface{}, at time.Time) {
+	message := ""
+	if text, ok := payload["text"].(string); ok {
+		message = text
+		delete(payload, "text")
+	}
+	_ = workflow.ExecuteActivity(emitCtx, "EmitTaskUpdate", activities.EmitTaskUpdateInput{
+		WorkflowID: workflowID,
+		EventType:  eventType,
+		AgentID:    agentID,
+		Message:    message,
+		Timestamp:  at,
+		Payload:    payload,
+	}).Get(emitCtx, nil)
 }

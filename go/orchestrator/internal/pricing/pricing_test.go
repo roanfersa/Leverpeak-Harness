@@ -2,6 +2,7 @@ package pricing
 
 import (
 	"math"
+	"os"
 	"testing"
 )
 
@@ -291,5 +292,39 @@ func TestCostForSplitWithCache(t *testing.T) {
 					tt.name, cost, tt.wantMin, tt.wantMax)
 			}
 		})
+	}
+}
+
+func TestCostForSplitWithCache_ModelCacheReadRate(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := dir + "/models.yaml"
+	yamlBody := `pricing:
+  models:
+    anthropic:
+      claude-opus-5-5:
+        input_per_1k: 0.004
+        output_per_1k: 0.02
+        cache_read_per_1k: 0.0002
+      claude-old:
+        input_per_1k: 0.004
+        output_per_1k: 0.02
+`
+	if err := os.WriteFile(cfgPath, []byte(yamlBody), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	oldPaths := defaultPaths
+	defaultPaths = []string{cfgPath}
+	Reload()
+	t.Cleanup(func() {
+		defaultPaths = oldPaths
+		Reload()
+	})
+
+	// 1M cache-read tokens: $0.20 at the model's own rate, $0.40 at the 0.1x default.
+	if got := CostForSplitWithCache("claude-opus-5-5", 0, 0, 1_000_000, 0, 0, "anthropic"); math.Abs(got-0.20) > 1e-9 {
+		t.Fatalf("claude-opus-5-5 cache read cost = %v, want 0.20", got)
+	}
+	if got := CostForSplitWithCache("claude-old", 0, 0, 1_000_000, 0, 0, "anthropic"); math.Abs(got-0.40) > 1e-9 {
+		t.Fatalf("default cache read cost = %v, want 0.40", got)
 	}
 }

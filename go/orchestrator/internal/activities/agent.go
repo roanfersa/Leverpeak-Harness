@@ -1305,7 +1305,9 @@ func executeAgentCore(ctx context.Context, input AgentExecutionInput, logger *za
 			wfID = info.WorkflowExecution.ID
 		}
 	}
-	if wfID != "" {
+	// STREAM_LLM_PROMPTS=0 keeps agent inputs off the live event stream, so a
+	// public client never sees the instructions an agent was given.
+	if wfID != "" && getenv("STREAM_LLM_PROMPTS", "1") != "0" {
 		streaming.Get().Publish(wfID, streaming.Event{
 			WorkflowID: wfID,
 			Type:       string(StreamEventLLMPrompt),

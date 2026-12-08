@@ -554,6 +554,18 @@ def build_interpretation_messages(
     ]
 
 
+# Knowledge tools whose output is method text (cards, maps, rules, headline
+# references), not web data: read in full by the interpretation pass.
+KNOWLEDGE_TOOLS = {
+    "lp_buscar_angulos",
+    "lp_buscar_vieses",
+    "lp_buscar_headlines",
+    "lp_moldes_titulo",
+    "lp_consultar_metodo",
+}
+KNOWLEDGE_TOOL_MAX_CHARS = 20000
+
+
 def aggregate_tool_results(tool_records: List[Dict[str, Any]], max_chars: int = 50000) -> str:
     """
     Aggregate tool execution results into a readable summary.
@@ -769,11 +781,13 @@ def aggregate_tool_results(tool_records: List[Dict[str, Any]], max_chars: int = 
                 part = part_header + str(output)[:5000]
 
         else:
-            # Generic output
+            # Generic output. Method/knowledge tools (Leverpeak) are the
+            # material the answer is built from, so they keep their text.
+            limit = KNOWLEDGE_TOOL_MAX_CHARS if tool_name in KNOWLEDGE_TOOLS else 1500
             if isinstance(output, dict):
-                part = part_header + json.dumps(output, ensure_ascii=False, indent=2)[:1500]
+                part = part_header + json.dumps(output, ensure_ascii=False, indent=2)[:limit]
             else:
-                part = part_header + str(output)[:1500]
+                part = part_header + str(output)[:limit]
 
         if total_chars + len(part) > max_chars:
             break
@@ -1379,6 +1393,11 @@ async def agent_query(request: Request, query: AgentQuery):
 
                 allowed_keys = session_allowed | (task_allowed if is_task_scoped else set())
 
+                # Templates that already inline upstream outputs in their prompt
+                # (via {node_results}) can opt out of the duplicate copy here.
+                if context_without_history.get("omit_template_results") is True:
+                    allowed_keys = allowed_keys - {"template_results"}
+
                 safe_items = [
                     (k, v)
                     for k, v in context_without_history.items()
@@ -1400,6 +1419,14 @@ async def agent_query(request: Request, query: AgentQuery):
             except Exception:
                 response_format = None
             expects_json_response = _response_format_expects_json(response_format)
+
+            # Optional reasoning effort (Claude 5.x output_config.effort), e.g. set per
+            # template node: lighter effort for triage, more for the hard strategy calls.
+            effort_output_config = None
+            if isinstance(query.context, dict):
+                _effort = str(query.context.get("effort") or "").strip().lower()
+                if _effort in {"low", "medium", "high", "xhigh", "max"}:
+                    effort_output_config = {"effort": _effort}
 
             # Soft enforcement: if caller requests tool usage and tools are allowed, nudge the model
             force_tools = False
@@ -1546,6 +1573,7 @@ async def agent_query(request: Request, query: AgentQuery):
 
             # Collect structured tool executions for upstream observability/persistence
             tool_execution_records: List[Dict[str, Any]] = []
+            server_tool_records: List[Dict[str, Any]] = []
             all_tool_cost_entries: List[Dict[str, Any]] = []
             seed_raw_tool_results: List[Dict[str, Any]] = []
             seed_search_urls: List[str] = []
@@ -1790,6 +1818,7 @@ async def agent_query(request: Request, query: AgentQuery):
                         max_tokens=max_tokens,
                         temperature=temperature,
                         response_format=response_format,
+                        output_config=effort_output_config,
                         tools=tools_param,
                         function_call=function_call,
                         workflow_id=request.headers.get("X-Workflow-ID")
@@ -1949,6 +1978,7 @@ async def agent_query(request: Request, query: AgentQuery):
                     max_tokens=max_tokens,
                     temperature=temperature,
                     response_format=response_format,
+                    output_config=effort_output_config,
                     tools=tools_param,
                     function_call=loop_function_call,
                     workflow_id=request.headers.get("X-Workflow-ID")
@@ -1957,6 +1987,19 @@ async def agent_query(request: Request, query: AgentQuery):
                     cache_source=cache_source,
                 )
                 last_result_data = result_data
+
+                # Searches and fetches Anthropic ran server-side in this call.
+                # Kept apart from tool_execution_records so they do not eat the
+                # client tool budget; merged into the reported executions.
+                server_calls = result_data.get("server_tool_uses") or []
+                for call in server_calls:
+                    server_tool_records.append(
+                        {
+                            "tool": call.get("tool"),
+                            "success": True,
+                            "tool_input": {k: str(v)[:500] for k, v in list((call.get("input") or {}).items())[:10]},
+                        }
+                    )
 
                 response_text = result_data.get("output_text", "") or response_text
                 usage = result_data.get("usage", {}) or {}
@@ -2106,10 +2149,16 @@ async def agent_query(request: Request, query: AgentQuery):
                                         last["cache_control"] = ttl_block
                                 break
 
+                # The loop does not replay this turn's raw blocks, so what the
+                # model learned from server-side searches in it survives only
+                # as its own notes: keep them in the assistant turn.
+                assistant_note = f"I'll execute the {tool_calls_from_output[0]['name']} tool to help with this task."
+                if server_calls and (result_data.get("output_text") or "").strip():
+                    assistant_note = f"{result_data['output_text'].strip()}\n\n{assistant_note}"
                 messages.append(
                     {
                         "role": "assistant",
-                        "content": f"I'll execute the {tool_calls_from_output[0]['name']} tool to help with this task.",
+                        "content": assistant_note,
                     }
                 )
                 messages.append(
@@ -2249,6 +2298,23 @@ async def agent_query(request: Request, query: AgentQuery):
             ):
                 all_data_only_tools = False
             skip_interpretation = role in skip_interpretation_roles or all_data_only_tools
+            # Roles that see full tool output inside the loop keep the answer the
+            # loop ended on (see "final_from_loop" in roles/presets.py).
+            if (
+                not skip_interpretation
+                and role
+                and stop_reason == "no_tool_call"
+                and response_text
+                and str(response_text).strip()
+            ):
+                try:
+                    from ..roles.presets import get_role_preset as _get_preset_final
+
+                    if _get_preset_final(role).get("final_from_loop"):
+                        skip_interpretation = True
+                        logger.info(f"[interpretation_pass] skipped for role={role}: loop ended on the agent's answer")
+                except Exception:
+                    pass
 
             has_successful_tool = any(r.get("success") for r in tool_execution_records)
             if not skip_interpretation and tool_execution_records and (
@@ -2264,7 +2330,10 @@ async def agent_query(request: Request, query: AgentQuery):
                 # - Original query (the task)
                 # - Aggregated tool results (what was retrieved)
                 # - Strong interpretation instruction (role-specific prompt)
-                tool_results_summary = aggregate_tool_results(tool_execution_records)
+                tool_results_summary = aggregate_tool_results(
+                    tool_execution_records,
+                    max_chars=150000 if any(r.get("tool") in KNOWLEDGE_TOOLS for r in tool_execution_records) else 50000,
+                )
 
                 # Select interpretation prompt from role preset or use default
                 # Roles can define custom interpretation_prompt in their preset
@@ -2316,6 +2385,7 @@ async def agent_query(request: Request, query: AgentQuery):
                     max_tokens=max_tokens,
                     temperature=temperature,
                     response_format=response_format,
+                    output_config=effort_output_config,
                     tools=None,  # No tools for interpretation pass
                     workflow_id=request.headers.get("X-Workflow-ID")
                     or request.headers.get("x-workflow-id"),
@@ -2431,6 +2501,7 @@ async def agent_query(request: Request, query: AgentQuery):
                         max_tokens=max_tokens,
                         temperature=temperature,
                         response_format=response_format,
+                        output_config=effort_output_config,
                         tools=None,  # No tools for cleanup pass
                         workflow_id=request.headers.get("X-Workflow-ID")
                         or request.headers.get("x-workflow-id"),
@@ -2473,6 +2544,7 @@ async def agent_query(request: Request, query: AgentQuery):
                 "model_used": (result_data or {}).get("model", "unknown"),
             }
 
+            tool_execution_records = tool_execution_records + server_tool_records
             tools_used = sorted(
                 {rec.get("tool") for rec in tool_execution_records if rec.get("tool")}
             )
@@ -3080,7 +3152,7 @@ async def _execute_and_format_tools(
             # Record execution for upstream observability/persistence
             # Use higher max_str for content-rich tools (web_fetch, web_subpage_fetch)
             # to preserve multi-page content for citation extraction and storage
-            content_rich_tools = {"web_fetch", "web_subpage_fetch", "web_crawl"}
+            content_rich_tools = {"web_fetch", "web_subpage_fetch", "web_crawl"} | KNOWLEDGE_TOOLS
             output_max_str = 100000 if tool_name in content_rich_tools else 2000
             tool_execution_records.append(
                 {

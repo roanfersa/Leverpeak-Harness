@@ -27,6 +27,32 @@ except ImportError as e:
     _DEEP_RESEARCH_PRESETS_LOADED = False
 
 
+LEVERPEAK_TOOL_NAMES = (
+    "lp_buscar_angulos",
+    "lp_buscar_vieses",
+    "lp_buscar_headlines",
+    "lp_moldes_titulo",
+    "lp_consultar_metodo",
+)
+
+# The final answer of a Leverpeak agent that used tools is written in the
+# interpretation pass. The generic instruction ("answer ONLY from the tool
+# results", in English) fights the method prompts, so these roles get one
+# that sends the model back to its own SAÍDA format.
+# Leverpeak roles get the method text in full inside the tool loop, so when the
+# loop ends with the agent's own answer (no further tool call) that answer is
+# final: "final_from_loop" skips the interpretation pass, which would only
+# rewrite it at double cost. The interpretation prompt below still applies when
+# the loop stops on a budget or a failure.
+LEVERPEAK_INTERPRETATION_PROMPT = (
+    "=== INSTRUÇÃO FINAL ===\n"
+    "Escreva agora a resposta final da tarefa, exatamente no formato de SAÍDA das suas instruções, "
+    "em português do Brasil. O resultado das ferramentas acima é o método e as referências que você "
+    "consultou: aplique-o. Fatos sobre o produto e o público vêm só das ENTRADAS e das pesquisas; "
+    "o que nenhuma delas sustentar leva [VERIFICAR] ou \"sem base\". "
+    "Não mencione ferramentas, buscas nem o processo de consulta."
+)
+
 _PRESETS: Dict[str, Dict[str, object]] = {
     "analysis": {
         "system_prompt": (
@@ -90,6 +116,66 @@ _PRESETS: Dict[str, Dict[str, object]] = {
         ),
         "allowed_tools": ["file_read"],
         "caps": {"max_tokens": 800, "temperature": 0.2},
+    },
+    # Leverpeak campaign desk. These public prompts are generic fallbacks: the real
+    # method prompts come from private templates/skills via context.system_prompt.
+    "lp_estrategista": {
+        "system_prompt": (
+            "Você é um estrategista de marketing de resposta direta. Pesquise o mercado, "
+            "encontre o mecanismo e a crença central da oferta e justifique cada escolha."
+        ),
+        "allowed_tools": [*LEVERPEAK_TOOL_NAMES, "web_search", "web_fetch"],
+        "interpretation_prompt": LEVERPEAK_INTERPRETATION_PROMPT,
+        "final_from_loop": True,
+        "caps": {"max_tokens": 16000},
+    },
+    "lp_redator": {
+        "system_prompt": (
+            "Você é um redator de resposta direta. Escreva peças específicas, verificáveis "
+            "e no registro do público, apoiadas no método consultado."
+        ),
+        "allowed_tools": list(LEVERPEAK_TOOL_NAMES),
+        "interpretation_prompt": LEVERPEAK_INTERPRETATION_PROMPT,
+        "final_from_loop": True,
+        "caps": {"max_tokens": 16000},
+    },
+    "lp_critico": {
+        "system_prompt": (
+            "Você é um editor de copy exigente. Avalie a peça contra critérios explícitos, "
+            "aponte falhas concretas e entregue a versão corrigida."
+        ),
+        "allowed_tools": ["lp_consultar_metodo", "lp_buscar_headlines"],
+        "interpretation_prompt": LEVERPEAK_INTERPRETATION_PROMPT,
+        "final_from_loop": True,
+        "caps": {"max_tokens": 12000},
+    },
+    "lp_anatomista": {
+        "system_prompt": (
+            "Você disseca anúncios: identifica a estrutura, os gatilhos e a crença que cada "
+            "parte tenta instalar, e diz o que modelar."
+        ),
+        "allowed_tools": ["lp_consultar_metodo", "lp_buscar_vieses", "lp_buscar_angulos", "lp_buscar_headlines"],
+        "interpretation_prompt": LEVERPEAK_INTERPRETATION_PROMPT,
+        "final_from_loop": True,
+        "caps": {"max_tokens": 12000},
+    },
+    "lp_planejador": {
+        "system_prompt": (
+            "Você planeja o trabalho de uma mesa de copy: lê o pedido do cliente e devolve "
+            "um plano em JSON com o contexto da campanha e os criativos a escrever."
+        ),
+        "allowed_tools": [],
+        "caps": {"max_tokens": 4000},
+    },
+    "lp_editor": {
+        "system_prompt": (
+            "Você é o editor-chefe de uma mesa de copy: julga os criativos, corrige o que "
+            "estiver fraco e entrega o pacote final pronto para ir ao ar."
+        ),
+        "allowed_tools": ["lp_consultar_metodo", "lp_buscar_headlines"],
+        "interpretation_prompt": LEVERPEAK_INTERPRETATION_PROMPT,
+        "final_from_loop": True,
+        "caps": {"max_tokens": 32000},
     },
     # Default/generalist role
     "generalist": {

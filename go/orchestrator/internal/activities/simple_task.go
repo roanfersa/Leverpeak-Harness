@@ -24,15 +24,21 @@ type ExecuteSimpleTaskInput struct {
 
 // ExecuteSimpleTaskResult contains the complete result
 type ExecuteSimpleTaskResult struct {
-	Response       string          `json:"response"`
-	TokensUsed     int             `json:"tokens_used"`
-	Success        bool            `json:"success"`
-	Error          string          `json:"error,omitempty"`
-	ModelUsed      string          `json:"model_used,omitempty"`
-	Provider       string          `json:"provider,omitempty"`
-	DurationMs      int64           `json:"duration_ms,omitempty"`
-	ToolExecutions  []ToolExecution `json:"tool_executions,omitempty"`
-	ScreenshotPaths []string        `json:"screenshot_paths,omitempty"`
+	Response   string `json:"response"`
+	TokensUsed int    `json:"tokens_used"`
+	Success    bool   `json:"success"`
+	Error      string `json:"error,omitempty"`
+	ModelUsed  string `json:"model_used,omitempty"`
+	Provider   string `json:"provider,omitempty"`
+	// Token split, so callers can price input, output and cache separately
+	InputTokens           int             `json:"input_tokens,omitempty"`
+	OutputTokens          int             `json:"output_tokens,omitempty"`
+	CacheReadTokens       int             `json:"cache_read_tokens,omitempty"`
+	CacheCreationTokens   int             `json:"cache_creation_tokens,omitempty"`
+	CacheCreation1hTokens int             `json:"cache_creation_1h_tokens,omitempty"`
+	DurationMs            int64           `json:"duration_ms,omitempty"`
+	ToolExecutions        []ToolExecution `json:"tool_executions,omitempty"`
+	ScreenshotPaths       []string        `json:"screenshot_paths,omitempty"`
 }
 
 // ExecuteSimpleTask executes a simple query with minimal overhead
@@ -104,13 +110,18 @@ func ExecuteSimpleTask(ctx context.Context, input ExecuteSimpleTaskInput) (Execu
 	// Return the complete result including details needed for persistence
 	// The workflow will handle persistence via Temporal activities for better resilience
 	return ExecuteSimpleTaskResult{
-		Response:        agentResult.Response,
-		TokensUsed:      agentResult.TokensUsed,
-		Success:         true,
-		ModelUsed:       agentResult.ModelUsed,
-		Provider:        agentResult.Provider,
-		DurationMs:      agentResult.DurationMs,
-		ToolExecutions:  agentResult.ToolExecutions,
-		ScreenshotPaths: agentResult.ScreenshotPaths,
+		Response:              agentResult.Response,
+		TokensUsed:            agentResult.TokensUsed,
+		Success:               true,
+		ModelUsed:             agentResult.ModelUsed,
+		Provider:              agentResult.Provider,
+		DurationMs:            agentResult.DurationMs,
+		InputTokens:           agentResult.InputTokens,
+		OutputTokens:          agentResult.OutputTokens,
+		CacheReadTokens:       agentResult.CacheReadTokens,
+		CacheCreationTokens:   agentResult.CacheCreationTokens,
+		CacheCreation1hTokens: agentResult.CacheCreation1hTokens,
+		ToolExecutions:        agentResult.ToolExecutions,
+		ScreenshotPaths:       agentResult.ScreenshotPaths,
 	}, nil
 }
