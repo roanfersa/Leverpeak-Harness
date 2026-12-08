@@ -4,7 +4,11 @@ Mesa de campanha para um time de aquisição. O brief, a voz, as peças, o custo
 
 ## Mesa
 
-A interface fica em `desktop/`. A home é `/mesa`.
+<p align="center">
+  <img src="docs/media/mesa.gif" width="960" alt="A mesa recebe o brief e a voz, acende Pesquisa, Copy e Crítica, e pede confirmação antes de publicar">
+</p>
+
+A interface fica em `desktop/`. A home é `/mesa`. O desenho acima é um ciclo de exemplo, "Lançamento de maio": o brief e a voz ficam na mesa, Pesquisa, Copy e Crítica disparam na hora, e Publicar abre a pergunta antes de enviar.
 
 | Ação | Playbook | Papel no harness |
 |------|----------|------------------|
@@ -97,9 +101,15 @@ curl -X POST http://localhost:8080/api/v1/tasks \
 
 ## O que o harness faz
 
+<p align="center">
+  <img src="docs/media/ciclo.gif" width="960" alt="O pedido sai da mesa, passa pelo gateway e pelo playbook, e o custo do ciclo aparece">
+</p>
+
 ```
 Cliente --> Gateway (Go) --> Orchestrator (Go) --> Agent Core (Rust) --> LLM Service (Python)
 ```
+
+O GIF mostra o mesmo caminho em quatro passos. O valor em dólar e a contagem de tokens são de exemplo: na mesa, os dois vêm da sessão no gateway.
 
 O orchestrator usa Temporal. Tarefa simples vai para um agente. Tarefa com vários passos vai para um DAG. Swarm, pesquisa e browser existem como estratégias. O Supervisor está no código e não recebe tráfego: o roteador manda o fluxo múltiplo para o DAG.
 
@@ -125,6 +135,19 @@ cd python/llm-service && python3 -m pytest -q
 ```
 
 Playbooks novos ficam em `config/skills/core/` com categoria `campanha`. Os playbooks de engenharia (`code-review`, `debugging`, `test-driven-dev`) continuam no disco e ficam fora do destaque da mesa.
+
+## Como as imagens deste README foram feitas
+
+Os dois GIFs são desenhos quadro a quadro, com o papel claro da mesa (`#f6f3ec`, `#3c342c`, `#7a4e38`) e as palavras da própria página. Nenhum quadro é uma captura de uma sessão, uma conta ou uma campanha real.
+
+Para refazer:
+
+```sh
+swiftc -O docs/render-gifs.swift -o /tmp/leverpeak-gifs
+/tmp/leverpeak-gifs docs/media
+```
+
+O script precisa do `ffmpeg` no PATH. Ele grava `docs/media/mesa.gif` e `docs/media/ciclo.gif` e apaga os quadros intermediários.
 
 ## Licença
 
