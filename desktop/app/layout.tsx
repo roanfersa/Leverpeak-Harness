@@ -1,24 +1,16 @@
 import type { Metadata } from "next";
-import { Newsreader, Source_Sans_3 } from "next/font/google";
-import { Providers } from "@/components/providers";
 import "./globals.css";
 
-const sourceSans = Source_Sans_3({
-    variable: "--font-source-sans",
-    subsets: ["latin", "latin-ext"],
-});
-
-const newsreader = Newsreader({
-    variable: "--font-newsreader",
-    subsets: ["latin", "latin-ext"],
-});
+const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000";
+const DESCRIPTION = "Escreva poucas linhas sobre o que você vende. A mesa pesquisa, escolhe a crença central e entrega 3 reels e 2 anúncios de imagem.";
 
 export const metadata: Metadata = {
+    metadataBase: new URL(SITE_URL),
     title: {
         default: "Leverpeak",
         template: "%s | Leverpeak",
     },
-    description: "Mesa de campanha para um time de aquisição. Brief, peças, custo e confirmação antes de publicar.",
+    description: DESCRIPTION,
     keywords: ["Leverpeak", "campanha", "aquisição", "agentes"],
     authors: [{ name: "Leverpeak Lab" }],
     creator: "Leverpeak Lab",
@@ -27,7 +19,7 @@ export const metadata: Metadata = {
         locale: "pt_BR",
         siteName: "Leverpeak",
         title: "Leverpeak",
-        description: "Mesa de campanha para um time de aquisição.",
+        description: DESCRIPTION,
         images: [
             {
                 url: "/og-image.png",
@@ -40,7 +32,7 @@ export const metadata: Metadata = {
     twitter: {
         card: "summary_large_image",
         title: "Leverpeak",
-        description: "Mesa de campanha para um time de aquisição.",
+        description: DESCRIPTION,
         images: ["/og-image.png"],
     },
     icons: {
@@ -57,12 +49,8 @@ export default function RootLayout({
 }>) {
     return (
         <html lang="pt-BR" suppressHydrationWarning>
-            <body
-                className={`${sourceSans.variable} ${newsreader.variable} antialiased`}
-            >
-                <Providers>
-                    {children}
-                </Providers>
+            <body className="antialiased">
+                {children}
             </body>
         </html>
     );
