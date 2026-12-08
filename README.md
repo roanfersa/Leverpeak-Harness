@@ -138,7 +138,7 @@ Playbooks novos ficam em `config/skills/core/` com categoria `campanha`. Os play
 
 ## Como as imagens deste README foram feitas
 
-Os dois GIFs são desenhos quadro a quadro, com o papel claro da mesa (`#f6f3ec`, `#3c342c`, `#7a4e38`) e as palavras da própria página. Nenhum quadro é uma captura de uma sessão, uma conta ou uma campanha real.
+Os dois GIFs são desenhos quadro a quadro do tema escuro em que a mesa abre, com a barra lateral e as palavras da própria página. Nenhum quadro é uma captura de uma sessão, uma conta ou uma campanha real.
 
 Para refazer:
 

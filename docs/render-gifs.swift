@@ -3,14 +3,15 @@ import Foundation
 
 let width = 960
 let height = 540
-let paper = color(0xF6F3EC)
-let card = color(0xFBF9F5)
-let ink = color(0x3C342C)
-let muted = color(0x6F655C)
-let line = color(0xDDD6CC)
-let primary = color(0x7A4E38)
-let accent = color(0xEFE6D8)
-let white = color(0xFBF9F5)
+let paper = color(0x2A2623)
+let card = color(0x342F2B)
+let ink = color(0xF3EFE6)
+let muted = color(0xB7AFA4)
+let line = color(0x4A433C)
+let primary = color(0xE0C4A0)
+let accent = color(0x3E362F)
+let sidebar = color(0x221F1C)
+let onPrimary = color(0x2A2623)
 
 let titleFont = NSFont.systemFont(ofSize: 28, weight: .semibold)
 let bodyFont = NSFont.systemFont(ofSize: 15, weight: .regular)
@@ -62,10 +63,24 @@ func shell(_ arguments: [String]) {
   if task.terminationStatus != 0 { exit(task.terminationStatus) }
 }
 
-func field(_ title: String, _ value: String, _ y: CGFloat, _ h: CGFloat) {
-  text(title, rect(36, y, 200, 16), smallFont, muted)
-  roundRect(rect(36, y + 20, 560, h), 8, card, line)
-  text(value, rect(48, y + 28, 536, h - 16), bodyFont, ink)
+func field(_ title: String, _ value: String, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ dim: Bool = false) {
+  text(title, rect(x, y, w, 16), smallFont, muted)
+  roundRect(rect(x, y + 18, w, h), 8, card, line)
+  text(value, rect(x + 12, y + 26, w - 24, h - 14), bodyFont, dim ? muted : ink)
+}
+
+func chrome() {
+  sidebar.setFill()
+  NSRect(x: 0, y: 0, width: 168, height: height).fill()
+  text("Leverpeak", rect(16, 22, 136, 24), labelFont, ink)
+  let items = ["Mesa", "Time", "Playbooks", "Agenda", "Ajustes"]
+  for (index, item) in items.enumerated() {
+    let y = 70 + CGFloat(index) * 36
+    if index == 0 { roundRect(rect(8, y - 6, 152, 32), 8, accent) }
+    text(item, rect(20, y, 130, 20), bodyFont, index == 0 ? ink : muted)
+  }
+  line.setFill()
+  NSRect(x: 168, y: CGFloat(height) - 40, width: CGFloat(width) - 168, height: 1).fill()
 }
 
 let actions = [
@@ -81,28 +96,34 @@ func mesa(frame: Int) -> NSBitmapImageRep {
   let lit = frame < 28 ? -1 : min(3, (frame - 28) / 10)
   let asking = frame >= 68
   return frameImage {
-    text("LEVERPEAK", rect(36, 28, 200, 16), smallFont, muted)
-    text("Mesa da campanha", rect(36, 48, 520, 36), titleFont, ink)
-    field("Nome do ciclo", "Lançamento de maio", 100, 40)
-    field("Brief", brief.isEmpty ? "Para quem é, o que precisa acontecer." : brief, 168, 64)
-    field("Voz", voice.isEmpty ? "Como a marca fala." : voice, 256, 44)
+    chrome()
+    text("Mesa da campanha", rect(188, 56, 420, 32), titleFont, ink)
+    field("Nome do ciclo", "Lançamento de maio", 188, 100, 500, 32)
+    field("Brief", brief.isEmpty ? "Para quem é, e o que não pode ser dito." : brief, 188, 158, 500, 48, brief.isEmpty)
+    field("Voz", voice.isEmpty ? "Como a marca fala." : voice, 188, 230, 500, 32, voice.isEmpty)
     for index in 0..<4 {
       let col = CGFloat(index % 2)
       let row = CGFloat(index / 2)
-      let box = rect(36 + col * 288, 340 + row * 78, 276, 68)
+      let box = rect(188 + col * 256, 290 + row * 72, 244, 64)
       let on = index == lit
       roundRect(box, 8, on ? accent : card, on ? primary : line)
-      text(actions[index].0, rect(box.minX + 14, 352 + row * 78, 248, 22), labelFont, ink)
-      text(actions[index].1, rect(box.minX + 14, 376 + row * 78, 248, 36), smallFont, muted)
+      text(actions[index].0, rect(box.minX + 12, 300 + row * 72, 220, 22), labelFont, on ? primary : ink)
+      text(actions[index].1, rect(box.minX + 12, 324 + row * 72, 220, 28), smallFont, muted)
     }
+    roundRect(rect(716, 56, 220, 110), 10, card, line)
+    text("Custo do ciclo", rect(730, 70, 190, 22), labelFont, ink)
+    text(asking ? "$0.04 · 1.240 tokens" : "Aparece quando o ciclo existe.", rect(730, 104, 190, 40), smallFont, muted)
+    roundRect(rect(716, 180, 220, 150), 10, card, line)
+    text("Time", rect(730, 194, 190, 22), labelFont, ink)
+    text("O radar enche quando um ciclo está em execução.", rect(730, 226, 190, 60), smallFont, muted)
     if asking {
-      roundRect(rect(180, 150, 600, 240), 12, card, primary)
-      text("Publicar esta peça?", rect(204, 174, 520, 32), titleFont, ink)
-      text("A mesa só envia o playbook depois deste sim. O harness prepara a peça final e para.", rect(204, 220, 520, 64), bodyFont, muted)
-      roundRect(rect(360, 320, 140, 40), 8, card, line)
-      roundRect(rect(516, 320, 220, 40), 8, primary)
-      text("Voltar", rect(360, 330, 140, 22), bodyFont, ink, .center)
-      text("Enviar peça final", rect(516, 330, 220, 22), bodyFont, white, .center)
+      roundRect(rect(230, 150, 520, 220), 12, card, primary)
+      text("Publicar esta peça?", rect(250, 170, 480, 32), titleFont, ink)
+      text("A mesa só envia o playbook depois deste sim. O harness prepara a peça final e para.", rect(250, 214, 480, 56), bodyFont, muted)
+      roundRect(rect(330, 300, 130, 40), 8, accent, line)
+      roundRect(rect(476, 300, 230, 40), 8, primary)
+      text("Voltar", rect(330, 310, 130, 22), bodyFont, ink, .center)
+      text("Enviar peça final", rect(476, 310, 230, 22), bodyFont, onPrimary, .center)
     }
   }
 }
@@ -114,7 +135,7 @@ func ciclo(frame: Int) -> NSBitmapImageRep {
   let labels = ["Mesa", "Gateway", "Playbook", "Canal"]
   let details = ["/mesa", ":8080", "pesquisa-campanha", "execução durável"]
   return frameImage {
-    text("LEVERPEAK", rect(36, 28, 200, 16), smallFont, muted)
+    text("Leverpeak", rect(36, 28, 200, 18), smallFont, primary)
     text("Um ciclo", rect(36, 48, 400, 36), titleFont, ink)
     text("O pedido sai da mesa com o playbook no campo skill.", rect(36, 96, 700, 24), bodyFont, muted)
     for index in 0..<4 {
